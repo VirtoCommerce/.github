@@ -64,6 +64,14 @@ services:
       - ASPNETCORE_URLS=http://+
       - VirtoCommerce:AllowInsecureHttp=true
       - VirtoCommerce:Hangfire:JobStorageType=Memory
+      # Production defaults that the test environment relaxes: swagger-validation reads /docs,
+      # test scripts reset the admin password to a short test password, and the code step of MFA has no mailbox.
+      - VirtoCommerce:Swagger:Enable=true
+      - VirtoCommerce:GraphQLPlayground:Enable=true
+      - IdentityOptions:Password:RequiredLength=8
+      - IdentityOptions:Password:RequireDigit=false
+      - IdentityOptions:Password:PasswordHistory=0
+      - VirtoCommerce:Settings:Override:DefaultValue:Global:MultiFactorAuthentication.Enabled=false
       - VirtoCommerce:ApplicationInsights:RoleName=${ROLE_NAME}
       - Assets:FileSystem:PublicUrl=http://localhost:${DOCKER_PLATFORM_PORT:-8090}/assets/
       - Content:FileSystem:PublicUrl=http://localhost:${DOCKER_PLATFORM_PORT:-8090}/cms-content/
