@@ -39,8 +39,8 @@ services:
       - ASPNETCORE_URLS=http://+
       - VirtoCommerce:AllowInsecureHttp=true
       - VirtoCommerce:Hangfire:JobStorageType=Memory
-      # Development when the swagger validation step runs: appsettings.Production.json turns Swagger off.
-      - ASPNETCORE_ENVIRONMENT=${PLATFORM_ENVIRONMENT:-Production}
+      # appsettings.Production.json turns Swagger off; the swagger validation step needs it.
+      - VirtoCommerce:Swagger:Enable=${SWAGGER_ENABLE:-false}
       # The test environment has no mailbox for MFA codes.
       - VirtoCommerce:Settings:Override:DefaultValue:Global:MultiFactorAuthentication.Enabled=false
       - VirtoCommerce:ApplicationInsights:RoleName=${ROLE_NAME}
