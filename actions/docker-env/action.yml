@@ -155,6 +155,8 @@ runs:
         ENV_DIR: ${{ inputs.envDir }}
         INSTALL_MODULES_INPUT: ${{ inputs.installModules }}
         VALIDATE_SWAGGER_INPUT: ${{ inputs.validateSwagger }}
+        # Read by docker-compose.yml: Swagger is on only when the schema is validated.
+        SWAGGER_ENABLE: ${{ inputs.validateSwagger == 'true' }}
       shell: pwsh
       working-directory: ${{ github.action_path }}
       run: |

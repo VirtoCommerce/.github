@@ -39,6 +39,10 @@ services:
       - ASPNETCORE_URLS=http://+
       - VirtoCommerce:AllowInsecureHttp=true
       - VirtoCommerce:Hangfire:JobStorageType=Memory
+      # appsettings.Production.json turns Swagger off; the swagger validation step needs it.
+      - VirtoCommerce:Swagger:Enable=${SWAGGER_ENABLE:-false}
+      # The test environment has no mailbox for MFA codes.
+      - VirtoCommerce:Settings:Override:DefaultValue:Global:MultiFactorAuthentication.Enabled=false
       - VirtoCommerce:ApplicationInsights:RoleName=${ROLE_NAME}
       - ConnectionStrings:VirtoCommerce=Data Source=vc-db;Initial Catalog=VirtoCommerce3docker;Persist Security Info=True;User ID=sa;Password=v!rto_Labs!;MultipleActiveResultSets=False;Connect Timeout=360;TrustServerCertificate=True;
       - Assets:FileSystem:PublicUrl=http://localhost:${DOCKER_PLATFORM_PORT:-8090}/assets/

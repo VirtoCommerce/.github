@@ -64,6 +64,12 @@ services:
       - ASPNETCORE_URLS=http://+
       - VirtoCommerce:AllowInsecureHttp=true
       - VirtoCommerce:Hangfire:JobStorageType=Memory
+      # Test scripts reset the admin password to a short test password: keep the password rules appsettings.Production.json tightens.
+      - IdentityOptions:Password:RequiredLength=8
+      - IdentityOptions:Password:RequireDigit=false
+      - IdentityOptions:Password:PasswordHistory=0
+      # The test environment has no mailbox for MFA codes.
+      - VirtoCommerce:Settings:Override:DefaultValue:Global:MultiFactorAuthentication.Enabled=false
       - VirtoCommerce:ApplicationInsights:RoleName=${ROLE_NAME}
       - Assets:FileSystem:PublicUrl=http://localhost:${DOCKER_PLATFORM_PORT:-8090}/assets/
       - Content:FileSystem:PublicUrl=http://localhost:${DOCKER_PLATFORM_PORT:-8090}/cms-content/
