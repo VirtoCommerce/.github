@@ -119,33 +119,40 @@ Rules for the text:
 - Changes nobody outside this repo notices (refactoring, docs, this repo's own checks) go into one "Internal changes" line with their links, or are left out if there are none worth naming.
 - Always say whether the teams have to do anything. "Action needed: none" when nothing.
 - English unless the user asks for another language.
+- Plain text for MS Teams: links as bare URLs after their label (`#165: https://...`), which Teams turns into links. No markdown: Teams formats `[text](url)` and `**bold**` only while typing, so pasted markdown arrives as raw brackets and asterisks. Print the message in a ```` ```text ```` block.
 
 Release:
 
-```markdown
-**VirtoCommerce/.github <new> is out** and deployed to the module repos.
+```text
+VirtoCommerce/.github <new> is out and deployed to the module repos.
 
 What changes:
-- VCST-6129: CI stops at once when modules fail to install, instead of hanging for 17 minutes. [#165](<url>)
-- VCST-6969: Swagger validation builds the platform image faster, without reinstalling system packages. [#166](<url>), [#168](<url>)
-- Internal changes: [#170](<url>)
+- VCST-6129: CI stops at once when modules fail to install, instead of hanging for 17 minutes. #165: <url>
+- VCST-6969: Swagger validation builds the platform image faster, without reinstalling system packages. #166: <url>, #168: <url>
+- Internal changes: #170: <url>
 
 Action needed: none.
 
-Rolled out: module repos ([deploy run](<url>)), [vc-platform](<pr url>), [vc-frontend](<pr url>), [vc-modules](<pr url>), [vc-test-automation-framework](<pr url>).
+Rolled out:
+- module repos, deploy run: <url>
+- vc-platform: <pr url>
+- vc-frontend: <pr url>
+- vc-modules: <pr url>
+- vc-test-automation-framework: <pr url>
 ```
 
 vc-build:
 
-```markdown
-**vc-build <version> is rolled out**: every module, platform and frontend CI uses it from the next run.
+```text
+vc-build <version> is rolled out: every module, platform and frontend CI uses it from the next run.
 
 What changes:
 - <one or two lines from the vc-build release notes, in the same plain style>
 
 Action needed: none.
 
-[PR](<url>), [canary on main](<run url>).
+PR: <url>
+Canary on main: <run url>
 ```
 
 ## Report
