@@ -91,6 +91,10 @@ runs:
           echo "Test suite: $dir/"
           { echo "envFile=$dir/.env"; echo "configArg=--config=$dir"; } >> "$GITHUB_OUTPUT"
         else
+          # A typo in the directory lands here too, and would show only later as "project not found".
+          if [ -n "$dir" ]; then
+            echo "::warning title=vctestingSuiteDir::'$dir/playwright.config.ts' not found; the test suite is the repository root (the layout before the framework split)"
+          fi
           echo "Test suite: the repository root"
           { echo "envFile=.env"; echo "configArg="; } >> "$GITHUB_OUTPUT"
         fi
