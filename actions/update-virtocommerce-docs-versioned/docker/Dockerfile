@@ -56,7 +56,15 @@ FROM nginx:alpine
 # so no extra package is needed. Installing one added the only layer whose
 # digest changed between otherwise identical builds, which defeated layer
 # sharing across tags in the registry.
-RUN rm /usr/share/nginx/html/index.html \
+#
+# apk upgrade pulls Alpine security fixes that nginx:alpine has not been rebuilt
+# with yet. Docker rebuilds the official image only for a new Alpine base or a
+# new nginx release, so patched packages such as openssl or libxml2 can lag for
+# weeks and show up as findings in the image scan. This layer changes when the
+# Alpine repository does, which costs a few megabytes per tag; the large site
+# layers below are unaffected and still shared across tags.
+RUN apk upgrade --no-cache \
+    && rm /usr/share/nginx/html/index.html \
     && mkdir -p /usr/share/nginx/html
 
 # Ordered least to most frequently changed, so the build cache keeps the stable
