@@ -88,6 +88,8 @@ You can also use `main` as version tag to use latest version from the main branc
 - The entry applies where a `repositories` or an `images` mask matches; with neither, everywhere. One entry per advisory lists all its places.
 - The key is the ID Trivy reports; `aliases` (optional) lists the other IDs of the same advisory (`GHSA-…` of a `CVE-…`), skipped along with it.
 
+A platform fix needs no exception. A module's `deps.json` keeps the package versions the module was built against, but for every managed assembly in its own `deps.json` the platform loads its own copy for all modules. So `docker-image-vulnerability-process.yml` drops a finding in a module's `deps.json` when the platform in the same image has that package in a version the vulnerability does not affect; the run summary lists what it dropped. It does so only for managed packages named like their assembly (`Microsoft.AspNetCore.*`, `Microsoft.Extensions.*`, `Microsoft.Bcl.*`, `Microsoft.EntityFrameworkCore*`, `Microsoft.IdentityModel.*`, `System.*`, `Newtonsoft.Json*`); a package with native assets (`*.NativeAssets.*`, `*.runtime.*`) is loaded per module, so its findings stay.
+
 ## Supply-chain security: pinned third-party actions
 
 Every third-party `uses:` reference in this repo (anything not under `VirtoCommerce/*`) is pinned to a full 40-character commit SHA with a trailing `# tag` comment, per the [GitHub Actions hardening guide](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#using-third-party-actions). Tags are mutable; SHAs are not.
