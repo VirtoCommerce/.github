@@ -46,12 +46,11 @@ and our customers have had time to apply it.
    and give them the fixed version or a workaround.
 5. **Confirm.** We confirm that the fix resolves the issue (with you, where possible) and that
    patched versions are available for all supported version lines.
-6. **Publish.** Only then do we publish a GitHub Security Advisory for the affected
-   repository and, where applicable, request a CVE identifier. We credit you in the advisory
-   unless you ask us not to.
+6. **Disclose.** Only then do we disclose the vulnerability publicly. We credit you unless you
+   ask us not to.
 
 We will keep you informed of progress throughout the process. Please keep the vulnerability
-confidential until we publish the advisory, or until we agree on a disclosure date together.
+confidential until we disclose it, or until we agree on a disclosure date together.
 
 ## Supported versions
 
