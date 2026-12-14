@@ -1,5 +1,5 @@
-# v3.1000.14
-# https://virtocommerce.atlassian.net/browse/VCST-6748
+# v3.1000.15
+# https://virtocommerce.atlassian.net/browse/VCST-7275
 name: Release workflow
 
 on:
@@ -25,7 +25,7 @@ jobs:
         uses: VirtoCommerce/.github/actions/setup-vcbuild@stable
 
       - name: Setup Git Credentials
-        uses: VirtoCommerce/.github/actions/setup-git-credentials-github@v3.1000.14
+        uses: VirtoCommerce/.github/actions/setup-git-credentials-github@v3.1000.15
         with: 
           githubToken: ${{ secrets.envPAT }}
       
