@@ -66,7 +66,9 @@ concurrency:
   group: module-repository-${{ inputs.moduleName }}-${{ github.repository_owner }}
   cancel-in-progress: false
 
-# Least privilege: all writes use the GH_TOKEN PAT, so GITHUB_TOKEN needs only read.
+# Least privilege: all writes use a GitHub App installation token (GH_TOKEN), so GITHUB_TOKEN
+# needs only read. A GitHub App, not a member's PAT: the org restricts repository creation for
+# members, and that restriction does not apply to an app installed on the org.
 permissions:
   contents: read
 
@@ -185,7 +187,6 @@ jobs:
     # Configure required reviewers at: Settings → Environments → module-repository-management
     environment: module-repository-management
     env:
-      GH_TOKEN:         ${{ secrets.MODULE_REPO_MGMT_TOKEN }}
       SONAR_TOKEN:      ${{ secrets.SONARCLOUD_TOKEN }}
       SONAR_ORG_KEY:    ${{ vars.SONAR_ORG_KEY }}
       ORG_NAME:         ${{ github.repository_owner }}
@@ -206,6 +207,22 @@ jobs:
       XAPI_VERSION:     ${{ inputs.xapiVersion }}
 
     steps:
+
+      # Token of the module repository management GitHub App, for every GitHub call and git
+      # operation below. owner and no repositories: the token covers all repositories of the
+      # org installation, including the one this job creates. Revoked when the job ends.
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MODULE_REPO_MGMT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MODULE_REPO_MGMT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      - name: Export GitHub App token
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: echo "GH_TOKEN=$APP_TOKEN" >> "$GITHUB_ENV"
 
       - name: Check repository does not exist
         run: |
@@ -237,12 +254,17 @@ jobs:
 
       - name: Create repository
         id: create-repo
+        # REST, not `gh repo create` (GraphQL createRepository): the REST endpoint is the one
+        # documented for GitHub App installation tokens.
         run: |
-          gh repo create $REPO_FULL_NAME \
-            --$VISIBILITY \
-            --description "$ORG_NAME $MODULE_NAME module"
+          REPO_ID=$(gh api \
+            --method POST \
+            /orgs/$ORG_NAME/repos \
+            -f name="$REPO_NAME" \
+            -f visibility="$VISIBILITY" \
+            -f description="$ORG_NAME $MODULE_NAME module" \
+            --jq '.id')
           echo "created=true" >> $GITHUB_OUTPUT
-          REPO_ID=$(gh api repos/$REPO_FULL_NAME --jq '.id')
           echo "repoId=$REPO_ID" >> $GITHUB_OUTPUT
           echo "Repository created: https://github.com/$REPO_FULL_NAME"
 
@@ -332,7 +354,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: dotgithub
-          token: ${{ env.GH_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
           persist-credentials: false
 
       - name: Install module template
@@ -456,7 +478,7 @@ jobs:
       - name: Setup Git credentials
         uses: VirtoCommerce/.github/actions/setup-git-credentials-github@v3.1000.15
         with:
-          githubToken: ${{ env.GH_TOKEN }}
+          githubToken: ${{ steps.app-token.outputs.token }}
 
       - name: Commit and push main
         working-directory: repo
@@ -470,7 +492,7 @@ jobs:
         run: |
           git checkout -b dev
           git push -u origin dev
-          gh repo edit $REPO_FULL_NAME --default-branch dev
+          gh api --method PATCH /repos/$REPO_FULL_NAME -f default_branch=dev --silent
 
       - name: Protect branches
         run: |
