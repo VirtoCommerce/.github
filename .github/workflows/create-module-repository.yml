@@ -208,23 +208,27 @@ jobs:
 
     steps:
 
-      # Token of the module repository management GitHub App, for every GitHub call and git
-      # operation below. owner and no repositories: the token covers all repositories of the
-      # org installation, including the one this job creates. Revoked when the job ends.
-      - name: Create GitHub App token
-        id: app-token
+      # Tokens of the module repository management GitHub App. Each step that calls GitHub gets
+      # the narrowest one as its own GH_TOKEN; none is exported to GITHUB_ENV, because the
+      # template install and code generation run third-party code. All are revoked when the job
+      # ends, and each lives at most an hour.
+      # - org-token:       check and create the repository (Administration on the org's repos).
+      # - repo-token:      everything on the new repository; minted once it exists, scoped to it.
+      # - dotgithub-token: push module-repos.json to this repository.
+      # - rollback-token:  minted fresh, so the rollback works however long the job ran.
+      - name: Create GitHub App token (org)
+        id: org-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.MODULE_REPO_MGMT_APP_CLIENT_ID }}
           private-key: ${{ secrets.MODULE_REPO_MGMT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-
-      - name: Export GitHub App token
-        env:
-          APP_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: echo "GH_TOKEN=$APP_TOKEN" >> "$GITHUB_ENV"
+          permission-administration: write
+          permission-metadata: read
 
       - name: Check repository does not exist
+        env:
+          GH_TOKEN: ${{ steps.org-token.outputs.token }}
         run: |
           if gh api /repos/$REPO_FULL_NAME --silent 2>/dev/null; then
             echo "::error::Repository $REPO_FULL_NAME already exists."
@@ -252,23 +256,85 @@ jobs:
             exit 1
           fi
 
+      # Template install and code generation come before the repository is created: they take
+      # the longest and run third-party code, so they hold no GitHub App token, and a failure in
+      # them leaves nothing to roll back.
+      - name: Checkout .github (workflow templates)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: dotgithub
+          persist-credentials: false
+
+      - name: Install module template
+        run: |
+          if [ -n "$TEMPLATE_VERSION" ]; then
+            dotnet new install "VirtoCommerce.Module.Template::$TEMPLATE_VERSION"
+          else
+            dotnet new install VirtoCommerce.Module.Template
+          fi
+
+      - name: Generate module code
+        run: |
+          # Common args accepted by all module templates.
+          # ModuleName is passed in space-separated form (e.g. "Test Module MCP") so the
+          # template's pascal/kebab transforms produce a correctly cased namespace and
+          # folder names; raw PascalCase would flatten to "Testmodulemcp".
+          ARGS=(
+            --output /tmp/generated
+            --ModuleName    "$MODULE_NAME_WORDS"
+            --CompanyName   "$COMPANY_NAME"
+            --Author        "$AUTHOR"
+          )
+          [ -n "$MODULE_VERSION"   ] && ARGS+=(--ModuleVersion   "$MODULE_VERSION")
+          [ -n "$PLATFORM_VERSION" ] && ARGS+=(--PlatformVersion "$PLATFORM_VERSION")
+          [ -n "$CORE_VERSION"     ] && ARGS+=(--CoreVersion     "$CORE_VERSION")
+          [ -n "$XAPI_VERSION"     ] && ARGS+=(--XapiVersion     "$XAPI_VERSION")
+          dotnet new "$TEMPLATE" "${ARGS[@]}"
+
       - name: Create repository
         id: create-repo
         # REST, not `gh repo create` (GraphQL createRepository): the REST endpoint is the one
         # documented for GitHub App installation tokens.
+        env:
+          GH_TOKEN: ${{ steps.org-token.outputs.token }}
         run: |
-          REPO_ID=$(gh api \
+          if ! REPO_ID=$(gh api \
             --method POST \
             /orgs/$ORG_NAME/repos \
             -f name="$REPO_NAME" \
             -f visibility="$VISIBILITY" \
             -f description="$ORG_NAME $MODULE_NAME module" \
-            --jq '.id')
+            --jq '.id' 2>&1); then
+            echo "$REPO_ID" >&2
+            # The call can fail after GitHub created the repository (response lost, timeout).
+            # If it exists now, mark it created so the rollback deletes it. Not when GitHub
+            # answered that the name is taken: then the repository is not this run's.
+            if ! grep -qi "already exists" <<<"$REPO_ID" \
+              && gh api /repos/$REPO_FULL_NAME --silent 2>/dev/null; then
+              echo "::warning::Repository creation reported an error, but $REPO_FULL_NAME exists — rolling it back."
+              echo "created=true" >> $GITHUB_OUTPUT
+            fi
+            exit 1
+          fi
           echo "created=true" >> $GITHUB_OUTPUT
           echo "repoId=$REPO_ID" >> $GITHUB_OUTPUT
           echo "Repository created: https://github.com/$REPO_FULL_NAME"
 
+      # Inherits all the app's permissions, limited to the new repository: Variables, needed
+      # for a private repo, cannot be requested by name in create-github-app-token. The only
+      # organization permission the app has is Members read.
+      - name: Create GitHub App token (new repository)
+        id: repo-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MODULE_REPO_MGMT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MODULE_REPO_MGMT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.REPO_NAME }}
+
       - name: Configure repository settings
+        env:
+          GH_TOKEN: ${{ steps.repo-token.outputs.token }}
         run: |
           gh api \
             --method PATCH \
@@ -287,6 +353,8 @@ jobs:
             --field allowed_actions=all
 
       - name: Configure teams
+        env:
+          GH_TOKEN: ${{ steps.repo-token.outputs.token }}
         run: |
           declare -A TEAMS=([platform]=push [virto-commerce]=maintain [virto-operations]=admin)
           for TEAM in "${!TEAMS[@]}"; do
@@ -304,6 +372,7 @@ jobs:
         # vars.BLOB_URL to publish-blob-release; empty, the upload fails in azcopy.
         if: ${{ env.VISIBILITY == 'private' }}
         env:
+          GH_TOKEN: ${{ steps.repo-token.outputs.token }}
           REPO_TOKEN_VALUE: ${{ secrets.REPO_TOKEN }}
           BLOB_TOKEN_VALUE: ${{ secrets.BLOB_TOKEN }}
           BLOB_URL_VALUE: ${{ vars.BLOB_URL }}
@@ -337,6 +406,7 @@ jobs:
         if: ${{ env.PR_WEBHOOK_URL != '' }}
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ steps.repo-token.outputs.token }}
           PR_WEBHOOK_URL: ${{ secrets.MODULE_PR_WEBHOOK_URL }}
         run: |
           jq -n --arg url "$PR_WEBHOOK_URL" '{
@@ -350,40 +420,10 @@ jobs:
             --input -
           echo "Pull request webhook configured for $REPO_FULL_NAME."
 
-      - name: Checkout .github (workflow templates)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: dotgithub
-          token: ${{ steps.app-token.outputs.token }}
-          persist-credentials: false
-
-      - name: Install module template
-        run: |
-          if [ -n "$TEMPLATE_VERSION" ]; then
-            dotnet new install "VirtoCommerce.Module.Template::$TEMPLATE_VERSION"
-          else
-            dotnet new install VirtoCommerce.Module.Template
-          fi
-
-      - name: Generate module code
-        run: |
-          # Common args accepted by all module templates.
-          # ModuleName is passed in space-separated form (e.g. "Test Module MCP") so the
-          # template's pascal/kebab transforms produce a correctly cased namespace and
-          # folder names; raw PascalCase would flatten to "Testmodulemcp".
-          ARGS=(
-            --output /tmp/generated
-            --ModuleName    "$MODULE_NAME_WORDS"
-            --CompanyName   "$COMPANY_NAME"
-            --Author        "$AUTHOR"
-          )
-          [ -n "$MODULE_VERSION"   ] && ARGS+=(--ModuleVersion   "$MODULE_VERSION")
-          [ -n "$PLATFORM_VERSION" ] && ARGS+=(--PlatformVersion "$PLATFORM_VERSION")
-          [ -n "$CORE_VERSION"     ] && ARGS+=(--CoreVersion     "$CORE_VERSION")
-          [ -n "$XAPI_VERSION"     ] && ARGS+=(--XapiVersion     "$XAPI_VERSION")
-          dotnet new "$TEMPLATE" "${ARGS[@]}"
-
       - name: Clone new repository
+        # The token stays in the clone's remote URL, so the pushes below authenticate with it.
+        env:
+          GH_TOKEN: ${{ steps.repo-token.outputs.token }}
         run: |
           git clone https://x-access-token:$GH_TOKEN@github.com/$REPO_FULL_NAME.git repo
           # Ensure the default branch is 'main' regardless of org-level settings
@@ -475,10 +515,12 @@ jobs:
           ### Artifact URL:
           EOF
 
-      - name: Setup Git credentials
-        uses: VirtoCommerce/.github/actions/setup-git-credentials-github@v3.1000.15
-        with:
-          githubToken: ${{ steps.app-token.outputs.token }}
+      # Identity only. Credentials come from each clone's remote URL, not a global store: the
+      # new repository and this one are pushed with different tokens.
+      - name: Configure git identity
+        run: |
+          git config --global user.name "vc-ci"
+          git config --global user.email "ci@virtocommerce.com"
 
       - name: Commit and push main
         working-directory: repo
@@ -489,12 +531,16 @@ jobs:
 
       - name: Create and push default dev branch
         working-directory: repo
+        env:
+          GH_TOKEN: ${{ steps.repo-token.outputs.token }}
         run: |
           git checkout -b dev
           git push -u origin dev
           gh api --method PATCH /repos/$REPO_FULL_NAME -f default_branch=dev --silent
 
       - name: Protect branches
+        env:
+          GH_TOKEN: ${{ steps.repo-token.outputs.token }}
         run: |
           POLICY=$(cat << 'EOF'
           {
@@ -610,6 +656,8 @@ jobs:
         # Optional: sonar-key (set only for public repos)
         # Failure here does not fail the workflow — repo setup is already complete.
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.repo-token.outputs.token }}
         run: |
           CREATED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           PROPS='{"properties":['
@@ -629,15 +677,31 @@ jobs:
             --input -
           echo "Repository custom properties set."
 
+      # Contents write on this repository only. Pushing to main also needs the app on the
+      # bypass list of the ruleset that protects main.
+      - name: Create GitHub App token (.github)
+        id: dotgithub-token
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MODULE_REPO_MGMT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MODULE_REPO_MGMT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Register repository in module-repos.json
         # Adds the new repo to the list the templates are deployed to and the
         # branch protection script converges, and a private repo also to the list
         # sync-private-module-secrets.yml keeps the secret copies of. Failure here
         # does not fail the workflow — repo setup is already complete.
-        # Git user identity is already configured by the Setup Git credentials step.
+        # Git user identity is already configured by the Configure git identity step.
         continue-on-error: true
         working-directory: dotgithub
+        env:
+          GH_TOKEN: ${{ steps.dotgithub-token.outputs.token }}
         run: |
+          git remote set-url origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
           NEW_REPO="$REPO_NAME"
           FILES=("module-repos.json")
           [ "$VISIBILITY" = "private" ] && FILES+=("private-module-repos.json")
@@ -666,8 +730,22 @@ jobs:
             fi
           fi
 
+      # Fresh, so the rollback does not depend on how long ago the other tokens were minted.
+      - name: Create GitHub App token (rollback)
+        id: rollback-token
+        if: failure() && steps.create-repo.outputs.created == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MODULE_REPO_MGMT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MODULE_REPO_MGMT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.REPO_NAME }}
+          permission-administration: write
+
       - name: Delete GitHub repository (rollback)
         if: failure() && steps.create-repo.outputs.created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.rollback-token.outputs.token }}
         run: |
           if DELETE_OUTPUT=$(gh api --method DELETE /repos/$REPO_FULL_NAME 2>&1); then
             echo "Repository $REPO_FULL_NAME deleted."
