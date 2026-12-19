@@ -17,6 +17,7 @@
   "vc-module-backup-restore",
   "vc-module-builder-io",
   "vc-module-bulk-actions",
+  "vc-module-captcha",
   "vc-module-cart",
   "vc-module-catalog",
   "vc-module-catalog-csv-export-import",
