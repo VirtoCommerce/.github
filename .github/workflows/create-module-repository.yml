@@ -216,13 +216,16 @@ jobs:
       # - repo-token:      everything on the new repository; minted once it exists, scoped to it.
       # - dotgithub-token: push module-repos.json to this repository.
       # - rollback-token:  minted fresh, so the rollback works however long the job ran.
+      # org-token is the one token not scoped with `repositories`: the repository it creates
+      # does not exist yet. It is narrowed to Administration and Metadata, and only the check
+      # and create steps get it.
       - name: Create GitHub App token (org)
         id: org-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.MODULE_REPO_MGMT_APP_CLIENT_ID }}
           private-key: ${{ secrets.MODULE_REPO_MGMT_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app] creates a repo that does not exist yet
           permission-administration: write
           permission-metadata: read
 
@@ -321,11 +324,13 @@ jobs:
           echo "Repository created: https://github.com/$REPO_FULL_NAME"
 
       # Inherits all the app's permissions, limited to the new repository: Variables, needed
-      # for a private repo, cannot be requested by name in create-github-app-token. The only
-      # organization permission the app has is Members read.
+      # for a private repo, cannot be requested by name in create-github-app-token, and naming
+      # any permission drops the rest. The app's permissions are the ones in
+      # docs/create-module-repository.md, all of them used here; its only organization
+      # permission is Members read. Adding a permission to the app widens this token too.
       - name: Create GitHub App token (new repository)
         id: repo-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0 # zizmor: ignore[github-app] needs Variables, see above
         with:
           client-id: ${{ vars.MODULE_REPO_MGMT_APP_CLIENT_ID }}
           private-key: ${{ secrets.MODULE_REPO_MGMT_APP_PRIVATE_KEY }}
