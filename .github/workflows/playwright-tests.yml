@@ -30,6 +30,11 @@ on:
         required: false
         type: string
         default: ''
+      customModuleArtifact:
+        description: 'Instead of customModuleUrl: name of an artifact of the calling run that holds the module zip (<customModuleId>_<version>.zip), and optionally a packages.json that pins the platform and other modules (an LTS bundle, say). Needs installCustomModule: true and an empty customPackagesJsonUrl. In a public repository anyone signed in can download the artifact: see actions/docker-env-full/README.md.'
+        required: false
+        type: string
+        default: ''
       customPackagesJsonUrl:
         description: 'Custom packages.json url'
         required: false
@@ -313,7 +318,8 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.envPAT }}
 
     - name: Docker Env Full
-      uses: VirtoCommerce/.github/actions/docker-env-full@v3.1000.16
+      # TEMPORARY: test of customModuleArtifact from the branch. Put back @v3.1000.16 before merge.
+      uses: VirtoCommerce/.github/actions/docker-env-full@VCST-7051-custom-module-artifact
       env:
         GITHUB_TOKEN: ${{ secrets.envPAT }}
       with:
@@ -327,6 +333,7 @@ jobs:
         customPackagesJsonUrl: ${{ inputs.customPackagesJsonUrl }}
         customModuleId: ${{ inputs.customModuleId }}
         customModuleUrl: ${{ inputs.customModuleUrl }}
+        customModuleArtifact: ${{ inputs.customModuleArtifact }}
         sendgridApiKey: ${{ secrets.sendgridApiKey }}
         databaseProvider: ${{ matrix.databaseProvider }}
         searchProvider: ${{ matrix.searchProvider }}

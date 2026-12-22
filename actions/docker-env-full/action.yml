@@ -9,6 +9,18 @@ inputs:
     description: 'Custom module Module url'
     required: false
     default: ''
+  customModuleArtifact:
+    description: |
+      Instead of customModuleUrl: name of a workflow artifact of this run that holds the module
+      zip (<customModuleId>_<version>.zip). vc-build installs that very zip, so the module needs
+      no copy on a public feed. The artifact is private only in a private repository: in a public
+      one any signed-in GitHub user can download it until it expires, so upload a private build,
+      such as a security fix, with a short retention-days or delete it when the run ends.
+      If the artifact also holds a packages.json, the platform and the other modules come from
+      it (an LTS bundle, say) instead of the latest edge versions.
+      Needs installCustomModule: 'true', an empty customModuleUrl and an empty customPackagesJsonUrl.
+    required: false
+    default: ''
   customPackagesJsonUrl:
     description: 'Custom packages.json file Url'
     required: false
@@ -331,16 +343,62 @@ runs:
         docker tag "ghcr.io/virtocommerce/platform:$env:PLATFORM_DOCKER_TAG" "$($env:PLATFORM_IMAGE):local-latest"
         Write-Host "`e[32mPlatform docker image ghcr.io/virtocommerce/platform:$env:PLATFORM_DOCKER_TAG tagged as $($env:PLATFORM_IMAGE):local-latest"
 
+    - name: Download custom module artifact
+      if: ${{ inputs.installCustomModule == 'true' && inputs.customModuleArtifact != '' }}
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.customModuleArtifact }}
+        path: ${{ runner.temp }}/custom-module
+
     - name: Resolve package manifest for custom module
       if: ${{ inputs.installCustomModule == 'true' }}
+      id: custommodule-resolve
       working-directory: ${{ github.action_path }}
       shell: pwsh
       env:
         CUSTOM_MODULE_ID_INPUT: ${{ inputs.customModuleId }}
         CUSTOM_MODULE_URL_INPUT: ${{ inputs.customModuleUrl }}
+        CUSTOM_MODULE_ARTIFACT_INPUT: ${{ inputs.customModuleArtifact }}
+        CUSTOM_MODULE_DIR: ${{ runner.temp }}/custom-module
+        CUSTOM_PACKAGES_JSON_URL_INPUT: ${{ inputs.customPackagesJsonUrl }}
         REQUIRED_MODULES_LIST_URL_INPUT: ${{ inputs.requiredModulesListUrl }}
       run: |
-        ../docker-env/scripts/common-packages-list.ps1 -customModuleId $env:CUSTOM_MODULE_ID_INPUT -customModuleUrl $env:CUSTOM_MODULE_URL_INPUT -requiredModulesListUrl "$env:REQUIRED_MODULES_LIST_URL_INPUT" -SkipInstall
+        # The script rejects both or neither of customModuleUrl and customModulePath.
+        $zip = ''
+        if ($env:CUSTOM_MODULE_ARTIFACT_INPUT) {
+          if ($env:CUSTOM_PACKAGES_JSON_URL_INPUT) {
+            Write-Host "::error::customModuleArtifact and customPackagesJsonUrl build the platform image twice. Put packages.json into the artifact instead."
+            exit 1
+          }
+          $zips = @(Get-ChildItem -Path $env:CUSTOM_MODULE_DIR -Recurse -File -Filter "$($env:CUSTOM_MODULE_ID_INPUT)_*.zip")
+          if ($zips.Count -ne 1) {
+            Write-Host "::error::Artifact $env:CUSTOM_MODULE_ARTIFACT_INPUT must hold exactly one $($env:CUSTOM_MODULE_ID_INPUT)_<version>.zip, found $($zips.Count)."
+            exit 1
+          }
+          $zip = $zips[0].FullName
+
+          # A packages.json in the artifact replaces the edge resolution: the platform and modules
+          # it pins (an LTS bundle, say), with the module under test taken from the zip.
+          $manifests = @(Get-ChildItem -Path $env:CUSTOM_MODULE_DIR -Recurse -File -Filter packages.json)
+          if ($manifests.Count -gt 1) {
+            Write-Host "::error::Artifact $env:CUSTOM_MODULE_ARTIFACT_INPUT must hold at most one packages.json, found $($manifests.Count)."
+            exit 1
+          }
+          if ($manifests.Count -eq 1) {
+            $manifest = Get-Content -Path $manifests[0].FullName -Raw | ConvertFrom-Json -Depth 10
+            foreach ($source in $manifest.Sources | Where-Object { $_.PSObject.Properties['Modules'] }) {
+              $source.Modules = @($source.Modules | Where-Object { $_.Id -ne $env:CUSTOM_MODULE_ID_INPUT })
+            }
+            $manifest.Sources = @($manifest.Sources) + [pscustomobject]@{
+              Name    = 'Local'
+              Modules = @([pscustomobject]@{ Id = $env:CUSTOM_MODULE_ID_INPUT; Path = $zip })
+            }
+            $manifest | ConvertTo-Json -Depth 10 | Set-Content -Path ./new-packages.json
+            Write-Host "`e[32mpackages.json from the artifact: platform $($manifest.PlatformVersion), $env:CUSTOM_MODULE_ID_INPUT from $($zips[0].Name)"
+            exit 0
+          }
+        }
+        ../docker-env/scripts/common-packages-list.ps1 -customModuleId $env:CUSTOM_MODULE_ID_INPUT -customModuleUrl "$env:CUSTOM_MODULE_URL_INPUT" -customModulePath $zip -requiredModulesListUrl "$env:REQUIRED_MODULES_LIST_URL_INPUT" -SkipInstall
 
     - name: Hash resolved package manifest
       if: ${{ inputs.installCustomModule == 'true' }}
@@ -350,11 +408,11 @@ runs:
       run: echo "hash=$(sha256sum new-packages.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
     # As above, but keyed on the resolved manifest (post edge-feed resolution), so a real
-    # upstream version bump still invalidates the cache.
-    - name: Cache platform publish output (custom module)
+    # upstream version bump still invalidates the cache. Saved by the step after the build.
+    - name: Restore platform publish output (custom module)
       if: ${{ inputs.installCustomModule == 'true' }}
       id: publish-cache-custommodule
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.action_path }}/publish
         key: platform-publish-custommodule-${{ runner.os }}-${{ steps.custommodule-manifest-hash.outputs.hash }}
@@ -377,6 +435,7 @@ runs:
       shell: pwsh
       env:
         CACHE_HIT: ${{ steps.publish-cache-custommodule.outputs.cache-hit }}
+        CUSTOM_MODULE_ID_INPUT: ${{ inputs.customModuleId }}
         PLATFORM_BASE_IMAGE: ${{ inputs.platformBaseImage }}
         PLATFORM_IMAGE: ${{ inputs.platformImage }}
         PLATFORM_DOCKER_TAG: ${{ inputs.platformDockerTag }}
@@ -387,6 +446,13 @@ runs:
           if ($env:CACHE_HIT -eq 'true') {
             Write-Host "Cached ./publish failed sanity check — falling back to a full install."
           }
+          # The custom module never comes from the cache: drop the build a prefix-restored ./publish
+          # brought, and the probing path, where its older or newer assemblies could win. vc-build
+          # refills the probing path from ./publish/modules (RefreshProbingDirectory). No
+          # SilentlyContinue: a delete that fails must fail the step, not leave a stale build.
+          foreach ($stale in "./publish/modules/$env:CUSTOM_MODULE_ID_INPUT", './publish/app_data/modules') {
+            if (Test-Path $stale) { Remove-Item -Path $stale -Recurse -Force }
+          }
           New-Item -Path ./publish/app_data/modules -ItemType Directory -Force | Out-Null
           New-Item -Path ./publish/modules -ItemType Directory -Force | Out-Null
           vc-build install --package-manifest-path ./new-packages.json --probing-path ./publish/app_data/modules --discovery-path ./publish/modules --root ./publish --skip-dependency-solving
@@ -395,6 +461,15 @@ runs:
         Write-Host "::group::Build platform docker image"
         docker build -f ./Dockerfile.platform --build-arg "BASE_IMAGE=$env:PLATFORM_BASE_IMAGE" -t "$($env:PLATFORM_IMAGE):$($env:PLATFORM_DOCKER_TAG)" .
         Write-Host "::endgroup::"
+
+    # URL mode only: in artifact mode ./publish holds the private module, and the shared cache
+    # would hand it to any later run of the scope, fork PRs included.
+    - name: Save platform publish output (custom module)
+      if: ${{ inputs.installCustomModule == 'true' && inputs.customModuleArtifact == '' && steps.publish-cache-custommodule.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ github.action_path }}/publish
+        key: platform-publish-custommodule-${{ runner.os }}-${{ steps.custommodule-manifest-hash.outputs.hash }}
 
     - name: Build frontend docker image
       working-directory: ${{ github.action_path }}
