@@ -1,5 +1,5 @@
-# v3.1000.15
-# https://virtocommerce.atlassian.net/browse/VCST-7275
+# v3.1000.16
+# https://virtocommerce.atlassian.net/browse/VCST-6129
 name: VC cloud deployment
 
 on:
@@ -49,6 +49,26 @@ on:
         default: 'https://portal.virtocommerce.cloud'
         required: false
         type: string
+    # Optional so `secrets: inherit` keeps working; an explicit mapping passes only what it lists.
+    secrets:
+      VIRTOCLOUD_KEY:
+        description: 'VirtoCloud token for the deployment status check. Required when forceCommit is true.'
+        required: false
+      VIRTOCLOUD_KEY_VCPT_VCST:
+        description: 'Deprecated org name of VIRTOCLOUD_KEY, kept for callers with secrets: inherit.'
+        required: false
+      REPO_TOKEN:
+        description: 'Token for GitHub deployments and the deployment repo'
+        required: false
+      CLOUD_INSTANCE_BASE_URL:
+        description: 'Jira deployment info: cloud instance base URL'
+        required: false
+      CLIENT_ID:
+        description: 'Jira deployment info: client id'
+        required: false
+      CLIENT_SECRET:
+        description: 'Jira deployment info: client secret'
+        required: false
 
 jobs:
   Deploy:
@@ -79,15 +99,31 @@ jobs:
         env:
           MATRIX_FORCECOMMIT: ${{ matrix.forceCommit }}
 
+      - name: Check secrets
+        # Fail before the deploy commit when an explicit secrets mapping left one out.
+        shell: bash
+        env:
+          CLOUD_TOKEN: ${{ secrets.VIRTOCLOUD_KEY_VCPT_VCST || secrets.VIRTOCLOUD_KEY }}
+          FORCE_COMMIT: ${{ steps.forceCommit.outputs.value }}
+        run: |
+          if [ -z "${GITHUB_TOKEN}" ]; then
+            echo "::error title=REPO_TOKEN::REPO_TOKEN is empty: pass it, or call this workflow with secrets: inherit"
+            exit 1
+          fi
+          if [ "${FORCE_COMMIT}" = "true" ] && [ -z "${CLOUD_TOKEN}" ]; then
+            echo "::error title=VIRTOCLOUD_KEY::VIRTOCLOUD_KEY is empty: pass it, or call this workflow with secrets: inherit"
+            exit 1
+          fi
+
       - name: Read deployment config
-        uses: VirtoCommerce/.github/actions/get-deploy-param@v3.1000.15
+        uses: VirtoCommerce/.github/actions/get-deploy-param@v3.1000.16
         id: deployConfig
         with:
           envName: ${{ matrix.envName }}
           deployConfigPath: ${{ matrix.confPath }}
 
       - name: Start deployment
-        uses: VirtoCommerce/.github/actions/gh-deployments@v3.1000.15
+        uses: VirtoCommerce/.github/actions/gh-deployments@v3.1000.16
         id: deployment
         with:
           step: start
@@ -96,7 +132,7 @@ jobs:
           no_override: true
 
       - name: Update deployment-cm
-        uses: VirtoCommerce/.github/actions/cloud-create-deployment@v3.1000.15
+        uses: VirtoCommerce/.github/actions/cloud-create-deployment@v3.1000.16
         with:
           deployRepo: ${{ steps.deployConfig.outputs.deployRepo }}
           deployBranch: ${{ steps.deployConfig.outputs.deployBranch }}
@@ -126,9 +162,10 @@ jobs:
         if: ${{ steps.forceCommit.outputs.value == 'true' }}
         timeout-minutes: 5
         run: |
-          vc-build CloudEnvStatus -CloudUrl ${CLOUD_URL} -CloudToken ${{ secrets.VIRTOCLOUD_KEY_VCPT_VCST }} -EnvironmentName ${STEPS_DEPLOYCONFIG_OUTPUTS_DEPLOYAPPNAME} -HealthStatus Healthy -SyncStatus Synced
+          vc-build CloudEnvStatus -CloudUrl "${CLOUD_URL}" -CloudToken "${CLOUD_TOKEN}" -EnvironmentName "${STEPS_DEPLOYCONFIG_OUTPUTS_DEPLOYAPPNAME}" -HealthStatus Healthy -SyncStatus Synced
         shell: bash
         env:
+          CLOUD_TOKEN: ${{ secrets.VIRTOCLOUD_KEY_VCPT_VCST || secrets.VIRTOCLOUD_KEY }}
           STEPS_DEPLOYCONFIG_OUTPUTS_DEPLOYAPPNAME: ${{ steps.deployConfig.outputs.deployAppName }}
 
       - name: DEPLOY_STATE::successful
@@ -140,7 +177,7 @@ jobs:
         run: echo "DEPLOY_STATE=failed"  >> $GITHUB_ENV
 
       - name: Update GitHub deployment status
-        uses: VirtoCommerce/.github/actions/gh-deployments@v3.1000.15
+        uses: VirtoCommerce/.github/actions/gh-deployments@v3.1000.16
         if: always()
         with:
           step: finish
