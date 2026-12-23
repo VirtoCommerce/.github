@@ -147,11 +147,11 @@ Describe 'Publish-SecretAlertTickets' {
             & $scriptPath
 
             Get-TableRows $fake.writes[0].Body.fields.description.content | Should -Be @(
-                'repo-a | 2 (#3, #4) | 1 (#5) | To do'
-                'repo-b | 1 (#6) | 0 | To do'
-                'repo-c | 0 | 1 (#7) | To do'
-                'repo-d | 0 | 1 (#8) | To do'
-                'repo-e | 0 | 1 (#9) | To do'
+                'repo-a | 2 (#3, #4) | 1 (#5)'
+                'repo-b | 1 (#6) | 0'
+                'repo-c | 0 | 1 (#7)'
+                'repo-d | 0 | 1 (#8)'
+                'repo-e | 0 | 1 (#9)'
             )
         }
 
@@ -175,7 +175,7 @@ Describe 'Publish-SecretAlertTickets' {
 
             & $scriptPath
 
-            Get-TableRows $fake.writes[0].Body.fields.description.content | Should -BeLike 'repo-a | 0 | 25 (#1, *, #20, ...) | To do'
+            Get-TableRows $fake.writes[0].Body.fields.description.content | Should -BeLike 'repo-a | 0 | 25 (#1, *, #20, ...)'
             $fake.writes[0].Body.properties[0].value.alerts | Should -HaveCount 25
         }
 
@@ -192,7 +192,7 @@ Describe 'Publish-SecretAlertTickets' {
 
             & $scriptPath
 
-            Get-TableRows $fake.writes[0].Body.fields.description.content | Should -Be @('repo-a | 0 | 1 (#1) | To do')
+            Get-TableRows $fake.writes[0].Body.fields.description.content | Should -Be @('repo-a | 0 | 1 (#1)')
         }
 
         It 'reports alerts of generic patterns too' {
@@ -295,7 +295,7 @@ Describe 'Publish-SecretAlertTickets' {
             & $scriptPath
 
             $fake.writes.Path | Should -Be @('/rest/api/3/issue/VCST-1/comment', '/rest/api/3/issue/VCST-1/properties/secret-alerts')
-            Get-TableRows $fake.writes[0].Body.body.content | Should -Be @('repo-b | 0 | 1 (#2) | To do')
+            Get-TableRows $fake.writes[0].Body.body.content | Should -Be @('repo-b | 0 | 1 (#2)')
             $fake.writes[1].Body.alerts | Should -Be @('repo-a#1', 'repo-b#2')
         }
 

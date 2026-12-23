@@ -413,7 +413,7 @@ function Get-RepositoryRow($Alerts) {
 
 # Returns the table of a ticket or a comment, one row per repository.
 function New-AlertTable($Alerts) {
-    $titles = 'Repository', 'Active', 'Could not be checked', 'Status'
+    $titles = 'Repository', 'Active', 'Could not be checked'
     $headerCells = $titles | ForEach-Object { New-Cell 'tableHeader' (New-Text $_) }
     $tableRows = @(New-Row $headerCells)
 
@@ -423,7 +423,6 @@ function New-AlertTable($Alerts) {
             New-Cell 'tableCell' (New-Text $row.Repository $repositoryUrl)
             New-Cell 'tableCell' (New-CountText $row.Active $repositoryUrl 'active')
             New-Cell 'tableCell' (New-CountText $row.Unchecked $repositoryUrl 'unknown')
-            New-Cell 'tableCell' (New-Text 'To do')
         )
     }
     @{ type = 'table'; content = $tableRows }
