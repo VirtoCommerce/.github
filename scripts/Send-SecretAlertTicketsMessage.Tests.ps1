@@ -27,57 +27,41 @@ Describe 'Send-SecretAlertTicketsMessage' {
         }
     }
 
-    It 'sends nothing after an ordinary successful run' {
-        & $scriptPath -MessagePath $messagePath | Should -Be 'Nothing to send.'
-
-        Should -Invoke Invoke-WebRequest -Times 0
-    }
-
-    It 'sends the weekly message without an alarm or mentions' {
-        'The job is running' | Set-Content $messagePath
+    It 'sends what failed with mentions, and keeps it out of the output' {
+        'failed while signing in to Jira (HTTP 401)' | Set-Content $messagePath
 
         & $scriptPath -MessagePath $messagePath | Should -Be 'Finished.'
 
-        $sent.Card.body[0].text | Should -Be 'The job is running'
-        $sent.Card.msteams.entities | Should -BeNullOrEmpty
-    }
-
-    It 'sends what failed as an alarm with mentions, and keeps it out of the output' {
-        'Failed while doing something' | Set-Content $messagePath
-
-        & $scriptPath -MessagePath $messagePath -Failed | Should -Be 'Finished.'
-
-        $sent.Card.body[0].text | Should -Be '🚨 Failed while doing something'
+        $sent.Card.body[0].text | Should -Be '🚨 Secret alert tickets failed'
+        $expected = '<at>A</at>, <at>B</at> please check pipeline **Workflow failed while signing in to Jira (HTTP 401)**'
+        $sent.Card.body[1].text.StartsWith($expected) | Should -BeTrue
         $sent.Card.msteams.entities.mentioned.id | Should -Be @('a', 'b')
     }
 
-    It 'reports a failure that left no message' {
-        & $scriptPath -MessagePath $messagePath -Failed | Should -Be 'Finished.'
+    It 'reports a failure that left no file' {
+        & $scriptPath -MessagePath $messagePath | Should -Be 'Finished.'
 
-        $sent.Card.body[0].text | Should -BeLike '*before the script started, or it ran out of time'
+        $sent.Card.body[1].text | Should -BeLike '*failed before the script started, or ran out of time*'
     }
 
-    It 'mentions one person, or nobody: <mentions>' -ForEach @(
-        @{ mentions = '@(@{id = "a"; name = "A"})'; ids = @('a') }
-        @{ mentions = '@()'; ids = @() }
-    ) {
-        $env:TEAMS_MENTIONS = $mentions
+    It 'mentions nobody when TEAMS_MENTIONS is empty' {
+        $env:TEAMS_MENTIONS = '@()'
 
-        & $scriptPath -MessagePath $messagePath -Failed | Should -Be 'Finished.'
+        & $scriptPath -MessagePath $messagePath | Should -Be 'Finished.'
 
-        @($sent.Card.msteams.entities.mentioned.id | Where-Object { $_ }) | Should -Be $ids
+        $sent.Card.msteams.entities | Should -BeNullOrEmpty
     }
 
     It 'fails without the error text when TEAMS_MENTIONS is broken' {
         $env:TEAMS_MENTIONS = '@(@{id = '
 
-        & $scriptPath -MessagePath $messagePath -Failed | Should -Be 'Failed.'
+        & $scriptPath -MessagePath $messagePath | Should -Be 'Failed.'
     }
 
     It 'fails without the error text when Teams does not take the message' {
         Mock Invoke-WebRequest { throw 'raw error' }
 
-        & $scriptPath -MessagePath $messagePath -Failed | Should -Be 'Failed.'
+        & $scriptPath -MessagePath $messagePath | Should -Be 'Failed.'
 
         $LASTEXITCODE | Should -Be 1
     }
@@ -85,7 +69,7 @@ Describe 'Send-SecretAlertTicketsMessage' {
     It 'only warns without a webhook' {
         $env:TEAMS_WEBHOOK_URL = $null
 
-        & $scriptPath -MessagePath $messagePath -Failed | Should -BeLike '::warning::*'
+        & $scriptPath -MessagePath $messagePath | Should -BeLike '::warning::*'
 
         Should -Invoke Invoke-WebRequest -Times 0
     }

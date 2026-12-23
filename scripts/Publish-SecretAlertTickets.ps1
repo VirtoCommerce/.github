@@ -35,10 +35,7 @@ param(
     # Print what would change in Jira, change nothing.
     [switch] $DryRun,
 
-    # Also write the weekly message, with the number of repositories covered, to -MessagePath.
-    [switch] $Weekly,
-
-    # File for the title of the Teams message: the weekly one, or what failed. Has no alert details or error texts.
+    # File for what failed, for the Teams message. Has no alert details or error texts.
     [string] $MessagePath
 )
 
@@ -80,22 +77,16 @@ $headers = @{ Authorization = "Basic $auth"; 'Content-Type' = 'application/json'
 # What the run is doing now. When it fails, the Teams message names it: it is the only diagnosis outside a local run.
 $phase = 'starting'
 
-if ($Weekly -and -not $MessagePath) {
-    throw '-Weekly needs -MessagePath.'
-}
 if ($DryRun -and $env:GITHUB_ACTIONS) {
     throw 'A dry run prints alert details, and the logs here are public: run it locally.'
 }
 
 # ---------- The flow ----------
 
-# The whole run: the tickets, then once a week the message that the job is alive. Called by the last line of this file.
+# The whole run. Called by the last line of this file.
 function Invoke-Run {
     try {
         Publish-Ticket
-        if ($Weekly) {
-            Write-WeeklyMessage
-        }
     }
     catch {
         if ($MessagePath) {
@@ -139,6 +130,11 @@ function Get-ReportableAlert {
     $path = "/orgs/$organization/secret-scanning/alerts?state=open&hide_secret=true&per_page=100"
     $allAlerts = @(Invoke-GitHub $path) + @(Invoke-GitHub "$path&secret_type=$($genericSecretTypes -join ',')")
 
+    # No alerts at all is good news only when there was something to read.
+    if (-not $allAlerts) {
+        Assert-ReadableRepository
+    }
+
     foreach ($alert in $allAlerts) {
         # Anything but "inactive" is reported, so a validity GitHub leaves out counts as not checked.
         if ($alert.repository.private -ne $false -or $alert.validity -eq 'inactive') {
@@ -156,7 +152,41 @@ function Get-ReportableAlert {
     }
 }
 
-# Sends a GET request to GitHub and returns the items of all pages. Used for the alerts and for the weekly count.
+# Fails the run when the alerts of no public repository can be read: the GitHub App lost its repositories, or secret
+# scanning was turned off. Called only when GitHub returns no alerts, because any alert shows that reading works.
+function Assert-ReadableRepository {
+    $script:phase = 'looking for a repository with readable alerts'
+    $repositories = Invoke-GitHub "/orgs/$organization/repos?type=public&per_page=100"
+    foreach ($repository in $repositories | Where-Object { -not $_.archived }) {
+        if (Test-Readable $repository.name) {
+            return
+        }
+    }
+
+    $script:phase += ': none found, check the GitHub App and secret scanning'
+    throw 'The alerts of no public repository can be read.'
+}
+
+# Whether the alerts of a repository can be read. It may have none.
+function Test-Readable([string] $Repository) {
+    $path = "/repos/$organization/$Repository/secret-scanning/alerts?state=open&hide_secret=true&per_page=100"
+    try {
+        Invoke-GitHub $path | Out-Null
+        return $true
+    }
+    catch {
+        $status = [int] $_.Exception.Response.StatusCode
+        $scanningOff = $status -eq 404
+        $appNotInstalled = $status -eq 403 -and "$($_.ErrorDetails)" -match 'not accessible'
+        # Anything else, such as a rate limit, says nothing about the repository and fails the run.
+        if (-not $scanningOff -and -not $appNotInstalled) {
+            throw
+        }
+        return $false
+    }
+}
+
+# Sends a GET request to GitHub and returns the items of all pages. Used by everything that reads from GitHub.
 function Invoke-GitHub([string] $Path) {
     $headers = @{
         Authorization          = "Bearer $env:GH_TOKEN"
@@ -194,8 +224,8 @@ function Get-OpenTicket {
     } while ($page.nextPageToken)
 }
 
-# Checks that Jira accepts the token. Called before the search, because with an expired token the search finds no tickets instead of
-# failing, and every alert would be reported again.
+# Checks that Jira accepts the token. Called before the search, because with an expired token the search finds no
+# tickets instead of failing, and every alert would be reported again.
 function Connect-Jira {
     $script:phase = 'signing in to Jira'
     Invoke-Jira Get '/rest/api/3/myself' | Out-Null
@@ -457,54 +487,15 @@ function Write-DryRun([string] $Action, $Alerts, [string] $Wave) {
     $rows | Format-Table | Out-String | Write-Host
 }
 
-# Leaves the weekly Teams message for Send-SecretAlertTicketsMessage.ps1. Called on Mondays, after the tickets.
-function Write-WeeklyMessage {
-    $script:phase = 'counting the covered repositories'
-    $coverage = Get-Coverage
-    "Secret alert tickets: the job is running, $coverage public repositories covered" | Set-Content $MessagePath
-}
-
-# Leaves the Teams message about a failure: the phase and the HTTP status, never the error text, which can have details.
+# Leaves what failed for Send-SecretAlertTicketsMessage.ps1: the phase and the HTTP status, never the error text, which
+# can have details.
 function Write-FailureMessage($ErrorRecord) {
-    $message = "Secret alert tickets failed while $phase"
+    $message = "failed while $phase"
     $status = $ErrorRecord.Exception.Response.StatusCode
     if ($status) {
         $message += " (HTTP $([int] $status))"
     }
     $message | Set-Content $MessagePath
-}
-
-# Returns "<covered> of <all>": the public repositories whose alerts can be read, of all that are not archived.
-# Called for the weekly message.
-function Get-Coverage {
-    $allRepositories = Invoke-GitHub "/orgs/$organization/repos?type=public&per_page=100"
-    $repositories = @($allRepositories | Where-Object { -not $_.archived })
-    $covered = @($repositories | Where-Object { Test-Covered $_.name }).Count
-
-    # The daily runs would find no alerts and look fine.
-    if (-not $covered) {
-        throw 'No public repository is covered: check the installation of the GitHub App.'
-    }
-    "$covered of $($repositories.Count)"
-}
-
-# Whether the alerts of a repository can be read.
-function Test-Covered([string] $Repository) {
-    $path = "/repos/$organization/$Repository/secret-scanning/alerts?state=open&hide_secret=true&per_page=100"
-    try {
-        Invoke-GitHub $path | Out-Null
-        return $true
-    }
-    catch {
-        $status = [int] $_.Exception.Response.StatusCode
-        $scanningOff = $status -eq 404
-        $appNotInstalled = $status -eq 403 -and "$($_.ErrorDetails)" -match 'not accessible'
-        # Anything else, such as a rate limit, fails the run: the number would be wrong.
-        if (-not $scanningOff -and -not $appNotInstalled) {
-            throw
-        }
-        return $false
-    }
 }
 
 # ---------- Start ----------

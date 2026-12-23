@@ -73,7 +73,8 @@ Describe 'Publish-SecretAlertTickets' {
         $fake.tickets = @()
         $fake.changelog = @()
         $fake.sprints = @([pscustomobject]@{ id = 77; originBoardId = 126 })
-        $fake.repositories = @{}
+        # The HTTP status of the answer when the alerts of a repository are read.
+        $fake.repositories = @{ 'repo-a' = 200 }
         $fake.writes = [System.Collections.Generic.List[object]]::new()
         $script:messagePath = Join-Path $TestDrive "$([guid]::NewGuid()).txt"
 
@@ -87,6 +88,20 @@ Describe 'Publish-SecretAlertTickets' {
                 $fake.alerts
             }
         } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/secret-scanning/alerts*' }
+        Mock Invoke-RestMethod {
+            foreach ($name in $fake.repositories.Keys) {
+                [pscustomobject]@{ name = $name; archived = $name -eq 'archived' }
+            }
+        } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/repos?type=public*' }
+        Mock Invoke-RestMethod {
+            $status = $fake.repositories[([uri] "$Uri").Segments[3].TrimEnd('/')]
+            if ($status -eq 403) {
+                throw (New-HttpError 403 'Resource not accessible by integration')
+            }
+            if ($status -ne 200) {
+                throw (New-HttpError $status 'Secret scanning is disabled on this repository.')
+            }
+        } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
         Mock Invoke-RestMethod {
             [pscustomobject]@{ issues = $fake.tickets }
         } -ParameterFilter { "$Uri" -like '*/rest/api/3/search/jql' }
@@ -498,52 +513,46 @@ Describe 'Publish-SecretAlertTickets' {
         }
     }
 
+    Context 'No alerts at all' {
+        It 'is fine when a repository can be read' {
+            $fake.repositories = @{ 'repo-a' = 200 }
+
+            & $scriptPath
+
+            $fake.writes.Count | Should -Be 0
+            # Every request asks for open alerts only, with the key values hidden.
+            Should -Invoke Invoke-RestMethod -Times 3 -Exactly -ParameterFilter { "$Uri" -like '*/secret-scanning/alerts?*' }
+            Should -Invoke Invoke-RestMethod -Times 3 -Exactly -ParameterFilter { "$Uri" -like '*/secret-scanning/alerts?state=open&hide_secret=true&*' }
+        }
+
+        It 'fails when no repository can be read, archived ones aside' {
+            $fake.repositories = @{ 'repo-a' = 404; 'repo-b' = 403; 'archived' = 200 }
+
+            { & $scriptPath -MessagePath $messagePath } | Should -Throw
+
+            Get-Content -Raw $messagePath | Should -Match 'failed while looking for a repository with readable alerts: none found'
+        }
+
+        It 'does not take a rate limit for a repository without secret scanning' {
+            Mock Invoke-RestMethod {
+                throw (New-HttpError 403 'You have exceeded a secondary rate limit.')
+            } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
+
+            { & $scriptPath -MessagePath $messagePath } | Should -Throw
+
+            Get-Content -Raw $messagePath | Should -Match 'failed while looking for a repository with readable alerts \(HTTP 403\)'
+        }
+
+        It 'does not look for a readable repository when there is an alert, even an inactive one' {
+            $fake.alerts = @(New-Alert 'repo-a' 1 'inactive')
+
+            & $scriptPath
+
+            Should -Invoke Invoke-RestMethod -Times 0 -ParameterFilter { "$Uri" -like '*/repos?type=public*' }
+        }
+    }
+
     Context 'Teams message' {
-        It 'writes the number of covered repositories, without archived ones' {
-            $fake.repositories = @{ 'repo-a' = 200; 'repo-b' = 404; 'repo-c' = 200; 'repo-d' = 403 }
-            Mock Invoke-RestMethod {
-                foreach ($name in $fake.repositories.Keys) {
-                    [pscustomobject]@{ name = $name; archived = $false }
-                }
-                [pscustomobject]@{ name = 'old'; archived = $true }
-            } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/repos?type=public*' }
-            Mock Invoke-RestMethod {
-                $status = $fake.repositories[([uri] "$Uri").Segments[3].TrimEnd('/')]
-                if ($status -eq 403) {
-                    throw (New-HttpError 403 'Resource not accessible by integration')
-                }
-                if ($status -ne 200) {
-                    throw (New-HttpError $status 'Secret scanning is disabled on this repository.')
-                }
-            } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
-
-            & $scriptPath -Weekly -MessagePath $messagePath
-
-            Get-Content -Raw $messagePath | Should -Match '2 of 4 public repositories'
-            # The daily and the weekly requests: open alerts only, key values hidden.
-            Should -Invoke Invoke-RestMethod -Times 6 -Exactly -ParameterFilter { "$Uri" -like '*/secret-scanning/alerts?*' }
-            Should -Invoke Invoke-RestMethod -Times 6 -Exactly -ParameterFilter { "$Uri" -like '*/secret-scanning/alerts?state=open&hide_secret=true&*' }
-        }
-
-        It 'fails when no repository is covered' {
-            Mock Invoke-RestMethod {
-                [pscustomobject]@{ name = 'repo-a'; archived = $false }
-            } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/repos?type=public*' }
-            Mock Invoke-RestMethod {
-                throw (New-HttpError 404 'Not Found')
-            } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
-
-            { & $scriptPath -Weekly -MessagePath $messagePath } | Should -Throw
-
-            Get-Content -Raw $messagePath | Should -Match 'failed while counting'
-        }
-
-        It 'refuses -Weekly without -MessagePath before any call' {
-            { & $scriptPath -Weekly } | Should -Throw '*MessagePath*'
-
-            Should -Invoke Invoke-RestMethod -Times 0
-        }
-
         It 'comments before it saves the list, so that a failure loses no alerts' {
             $fake.alerts = @((New-Alert 'repo-a' 1 'active'), (New-Alert 'repo-b' 2 'active'))
             $fake.tickets = @(New-Ticket 'VCST-1' 'new' @('repo-a#1'))
@@ -573,19 +582,6 @@ Describe 'Publish-SecretAlertTickets' {
             { & $scriptPath -MessagePath $messagePath } | Should -Throw
 
             Get-Content -Raw $messagePath | Should -Match "failed while $expected \(HTTP 400\)"
-        }
-
-        It 'does not take a rate limit for a repository without secret scanning' {
-            Mock Invoke-RestMethod {
-                [pscustomobject]@{ name = 'repo-a'; archived = $false }
-            } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/repos?type=public*' }
-            Mock Invoke-RestMethod {
-                throw (New-HttpError 403 'You have exceeded a secondary rate limit.')
-            } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
-
-            { & $scriptPath -Weekly -MessagePath $messagePath } | Should -Throw
-
-            Get-Content -Raw $messagePath | Should -Match 'failed while counting'
         }
 
         It 'says what failed and the HTTP status, but not the error text' {
