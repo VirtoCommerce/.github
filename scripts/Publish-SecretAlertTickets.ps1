@@ -67,12 +67,18 @@ $genericSecretTypes = @(
     'postgres_connection_string', 'rsa_private_key'
 )
 # A stalled request fails in time to say in the message what it was.
-$timeouts = @{ ConnectionTimeoutSeconds = 30; OperationTimeoutSeconds = 60 }
+$PSDefaultParameterValues = @{
+    'Invoke-RestMethod:ConnectionTimeoutSeconds' = 30
+    'Invoke-RestMethod:OperationTimeoutSeconds'  = 60
+}
+
+# Invoke-Jira, Add-JiraComment, Get-EditedFields and the text functions, shared with the image scan. Need $headers.
+. "$PSScriptRoot/Jira.ps1"
+$auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($env:JIRA_USER):$($env:JIRA_TOKEN)"))
+$headers = @{ Authorization = "Basic $auth"; 'Content-Type' = 'application/json' }
 
 # What the run is doing now. When it fails, the Teams message names it: it is the only diagnosis outside a local run.
 $phase = 'starting'
-# The Jira account of the script, known after Connect-Jira.
-$ownAccountId = ''
 
 if ($Weekly -and -not $MessagePath) {
     throw '-Weekly needs -MessagePath.'
@@ -158,7 +164,7 @@ function Invoke-GitHub([string] $Path) {
         'X-GitHub-Api-Version' = '2022-11-28'
     }
     # Each page comes as an array, unrolled here.
-    Invoke-RestMethod -Uri "https://api.github.com$Path" -Headers $headers -FollowRelLink @timeouts |
+    Invoke-RestMethod -Uri "https://api.github.com$Path" -Headers $headers -FollowRelLink |
         ForEach-Object { $_ }
 }
 
@@ -188,11 +194,11 @@ function Get-OpenTicket {
     } while ($page.nextPageToken)
 }
 
-# Signs in to Jira. Called before the search, because with an expired token the search finds no tickets instead of
+# Checks that Jira accepts the token. Called before the search, because with an expired token the search finds no tickets instead of
 # failing, and every alert would be reported again.
 function Connect-Jira {
     $script:phase = 'signing in to Jira'
-    $script:ownAccountId = (Invoke-Jira Get '/rest/api/3/myself').accountId
+    Invoke-Jira Get '/rest/api/3/myself' | Out-Null
 }
 
 # Turns an issue of the search into a ticket: what the steps need to know about it.
@@ -213,22 +219,6 @@ function ConvertTo-Ticket($Issue) {
         AlertIds   = $alertIds
         Wave       = "$($state.wave)"
     }
-}
-
-# Sends a request to Jira and returns the answer. Used by everything that reads or writes tickets.
-function Invoke-Jira([string] $Method, [string] $Path, $Body) {
-    $credentials = [Text.Encoding]::UTF8.GetBytes("$($env:JIRA_USER):$($env:JIRA_TOKEN)")
-    $request = @{
-        Uri         = "$jiraBaseUrl$Path"
-        Method      = $Method
-        Headers     = @{ Authorization = "Basic $([Convert]::ToBase64String($credentials))" }
-        ContentType = 'application/json'
-    }
-    if ($null -ne $Body) {
-        $json = $Body | ConvertTo-Json -Depth 100 -Compress
-        $request.Body = [Text.Encoding]::UTF8.GetBytes($json)
-    }
-    Invoke-RestMethod @request @timeouts
 }
 
 # ---------- Step 4: add the new alerts to a ticket that is not started ----------
@@ -253,7 +243,7 @@ function Get-TicketAlert($Ticket, $Alerts, $NewAlerts) {
 # $TicketAlerts: all the alerts the ticket has to list, $NewAlerts included.
 function Update-JiraTicket($Ticket, $TicketAlerts, $NewAlerts) {
     $key = $Ticket.Key
-    $editedFields = @(Get-EditedField $key)
+    $editedFields = Get-EditedFields $key
     $descriptionEdited = $editedFields -contains 'description'
 
     if ($DryRun) {
@@ -269,11 +259,11 @@ function Update-JiraTicket($Ticket, $TicketAlerts, $NewAlerts) {
     $script:phase = 'updating the Jira ticket'
     $state = Get-TicketState $TicketAlerts $Ticket.Wave
     if ($descriptionEdited) {
-        $comment = New-Document @(
+        $comment = @(
             New-Paragraph (New-Text 'New alerts. The description was edited, so they are not added there.')
             New-AlertTable $NewAlerts
         )
-        Invoke-Jira Post "/rest/api/3/issue/$key/comment" @{ body = $comment } | Out-Null
+        Add-JiraComment $key $comment
         # In this order a failure repeats the comment in the next run; in the other one it would lose the alerts.
         $script:phase = 'saving the list of alerts after commenting on the Jira ticket'
         Invoke-Jira Put "/rest/api/3/issue/$key/properties/$label" $state | Out-Null
@@ -290,18 +280,6 @@ function Update-JiraTicket($Ticket, $TicketAlerts, $NewAlerts) {
         Invoke-Jira Put "/rest/api/3/issue/$key" $change | Out-Null
     }
     Write-Host "Added $($NewAlerts.Count) alerts to $key."
-}
-
-# Returns the fields of a ticket that another account changed. Called before a rewrite, so that no edit is lost.
-function Get-EditedField([string] $Key) {
-    $startAt = 0
-    do {
-        $page = Invoke-Jira Get "/rest/api/3/issue/$Key/changelog?startAt=$startAt&maxResults=100"
-        # A change without an author is Jira's own.
-        $edits = $page.values | Where-Object { $_.author.accountId -and $_.author.accountId -ne $ownAccountId }
-        $edits.items.fieldId
-        $startAt += @($page.values).Count
-    } while (@($page.values).Count -and -not $page.isLast)
 }
 
 # ---------- Step 5: create the tickets ----------
@@ -420,7 +398,7 @@ function New-AlertTable($Alerts) {
     foreach ($row in Get-RepositoryRow $Alerts) {
         $repositoryUrl = "https://github.com/$organization/$($row.Repository)"
         $tableRows += New-Row @(
-            New-Cell 'tableCell' (New-Text $row.Repository $repositoryUrl)
+            New-Cell 'tableCell' (New-Link $row.Repository $repositoryUrl)
             New-Cell 'tableCell' (New-CountText $row.Active $repositoryUrl 'active')
             New-Cell 'tableCell' (New-CountText $row.Unchecked $repositoryUrl 'unknown')
         )
@@ -447,25 +425,13 @@ function New-CountText($Alerts, [string] $RepositoryUrl, [string] $Validity) {
         $numbers += ', ...'
     }
 
-    New-Text "$($Alerts.Count)" $url
+    New-Link "$($Alerts.Count)" $url
     New-Text " ($numbers)"
 }
 
-# The building blocks of a Jira text, in the Atlassian Document Format:
-# https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/
+# The building blocks that Jira.ps1 does not have.
 function New-Document($Content) {
     @{ type = 'doc'; version = 1; content = @($Content) }
-}
-function New-Paragraph($Texts) {
-    @{ type = 'paragraph'; content = @($Texts) }
-}
-function New-Text([string] $Text, [string] $Url) {
-    $node = @{ type = 'text'; text = $Text }
-    if ($Url) {
-        $link = @{ type = 'link'; attrs = @{ href = $Url } }
-        $node.marks = @($link)
-    }
-    $node
 }
 function New-Row($Cells) {
     @{ type = 'tableRow'; content = @($Cells) }
