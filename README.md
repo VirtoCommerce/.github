@@ -114,7 +114,7 @@ $env:JIRA_TOKEN = Read-Host 'Jira API token' -MaskInput
 Remove-Item Env:GH_TOKEN, Env:JIRA_USER, Env:JIRA_TOKEN
 ```
 
-This needs access to the organization's secret alerts (owner or security manager) and changes nothing. Without the two Jira lines it does not read Jira, so it shows every alert as new. It uses your own access and does not write, so for a failure while creating or updating a ticket check the permissions of the job's Jira account, and for one while reading alerts the installation of the GitHub App. Tests: `Invoke-Pester ./scripts`.
+This needs access to the organization's secret alerts (owner or security manager) and changes nothing. Without the two Jira lines it does not read Jira, so it shows every alert as new. It uses your own access and does not write, so for a failure while creating or updating a ticket check the permissions of the job's Jira account, and for one while reading alerts the installation of the GitHub App. Tests: `Invoke-Pester ./scripts`; [`check-scripts.yml`](.github/workflows/check-scripts.yml) runs them on pull requests.
 
 ## Supply-chain security: pinned third-party actions
 
