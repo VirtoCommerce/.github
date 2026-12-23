@@ -632,3 +632,16 @@ runs:
         }
         Write-Host "`e[33mPrepare data for tests step started."
         ./scripts/prepare4Tests.ps1 -newAdminPassword $testAdminPassword
+
+    # run-playwright-tests prints these when a test fails, but it never runs when the environment
+    # itself fails: a module that doesn't load, a failed data preparation.
+    - name: Print container logs on failure
+      if: failure()
+      shell: bash
+      run: |
+        for C in virtocommerce-vc-platform-web-1 virtocommerce-vc-db-1; do
+          docker container inspect "$C" > /dev/null 2>&1 || continue
+          echo "::group::$C log"
+          docker logs --tail 500 "$C" 2>&1
+          echo "::endgroup::"
+        done

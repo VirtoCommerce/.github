@@ -259,6 +259,19 @@ runs:
         }
         Write-Host "`e[32mSwagger Schema validated."
 
+    # The job that runs this action usually has no later step that would show why the platform
+    # failed: a module that doesn't load, failed sample data.
+    - name: Print container logs on failure
+      if: failure()
+      shell: bash
+      run: |
+        for C in virtocommerce-vc-platform-web-1 virtocommerce-vc-db-1; do
+          docker container inspect "$C" > /dev/null 2>&1 || continue
+          echo "::group::$C log"
+          docker logs --tail 500 "$C" 2>&1
+          echo "::endgroup::"
+        done
+
     - name: Flush Application Insights telemetry
       # The platform is killed within seconds of the job ending — before the AI SDK's
       # ~30s batch flushes. Keep it alive one batch interval so telemetry transmits.
