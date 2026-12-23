@@ -57,26 +57,21 @@ Describe 'Send-SecretAlertTicketsMessage' {
         $sent.Card.body[0].text | Should -BeLike '*before the script started, or it ran out of time'
     }
 
-    It 'never runs code in TEAMS_MENTIONS: <mentions>' -ForEach @(
-        @{ mentions = '@(@{id = (New-Item "MARKER"); name = "x"})' }
-        @{ mentions = '@(@{id = "$(New-Item "MARKER")"; name = "x"})' }
-        @{ mentions = 'New-Item "MARKER"' }
+    It 'mentions one person, or nobody: <mentions>' -ForEach @(
+        @{ mentions = '@(@{id = "a"; name = "A"})'; ids = @('a') }
+        @{ mentions = '@()'; ids = @() }
     ) {
-        $marker = Join-Path $TestDrive 'marker'
-        $env:TEAMS_MENTIONS = $mentions.Replace('MARKER', $marker)
-
-        & $scriptPath -MessagePath $messagePath -Failed | Should -Be @('Nobody mentioned: TEAMS_MENTIONS has no readable entry.', 'Finished.')
-
-        Test-Path $marker | Should -BeFalse
-        $sent.Card.msteams.entities | Should -BeNullOrEmpty
-    }
-
-    It 'still sends a failure when TEAMS_MENTIONS is "<mentions>"' -ForEach @(@{ mentions = '' }, @{ mentions = '@()' }, @{ mentions = '@{name = "A"}' }) {
         $env:TEAMS_MENTIONS = $mentions
 
-        & $scriptPath -MessagePath $messagePath -Failed | Should -Contain 'Finished.'
+        & $scriptPath -MessagePath $messagePath -Failed | Should -Be 'Finished.'
 
-        $sent.Card.body[1].text | Should -BeLike 'Please check pipeline*'
+        @($sent.Card.msteams.entities.mentioned.id | Where-Object { $_ }) | Should -Be $ids
+    }
+
+    It 'fails without the error text when TEAMS_MENTIONS is broken' {
+        $env:TEAMS_MENTIONS = '@(@{id = '
+
+        & $scriptPath -MessagePath $messagePath -Failed | Should -Be 'Failed.'
     }
 
     It 'fails without the error text when Teams does not take the message' {

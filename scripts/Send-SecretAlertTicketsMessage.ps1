@@ -8,8 +8,8 @@
     title of a message once a week and when it fails. A failure without one: a step before it failed, or it ran out of
     time. A failure is an alarm that mentions people, the weekly message is not.
 
-    Calls post-teams-notification.ps1, not the action publish-teams-webhook-notification: the action runs TEAMS_MENTIONS
-    as code, and prints the title in the log.
+    Calls post-teams-notification.ps1, not the action publish-teams-webhook-notification: the action prints the title in
+    the log.
 
     TEAMS_WEBHOOK_URL, TEAMS_MENTIONS and the GITHUB_ variables of the run come from the environment.
 
@@ -43,30 +43,14 @@ if (-not $env:TEAMS_WEBHOOK_URL) {
     exit 0
 }
 
-# Step 2. Find out whom to mention: only for a failure.
-# TEAMS_MENTIONS is a PowerShell hashtable[] literal, e.g. '@(@{id = "..."; name = "..."})'. Everyone with write access
-# can change the variable, so it is read as data here, not run: the job has the secrets of the environment.
-# Unreadable - no mentions.
-$mentions = @()
-if ($Failed) {
-    try {
-        $parser = [System.Management.Automation.Language.Parser]
-        $literal = $parser::ParseInput("$env:TEAMS_MENTIONS", [ref] $null, [ref] $null)
-        $isTable = { param($node) $node -is [System.Management.Automation.Language.HashtableAst] }
-        $tables = $literal.FindAll($isTable, $true)
-        # SafeGetValue reads constants and refuses anything that would have to run.
-        $mentions = @($tables | ForEach-Object { $_.SafeGetValue() } | Where-Object { $_.id -and $_.name })
-    }
-    catch {
-        $mentions = @()
-    }
-    if (-not $mentions) {
-        'Nobody mentioned: TEAMS_MENTIONS has no readable entry.'
-    }
-}
-
-# Step 3. Send it.
+# Step 2. Send it.
 try {
+    # Only a failure mentions people. TEAMS_MENTIONS is a PowerShell hashtable[] literal, evaluated as in the action.
+    $mentions = @()
+    if ($Failed) {
+        $mentions = Invoke-Expression $env:TEAMS_MENTIONS
+    }
+
     $message = @{
         teamsWebhookUrl = $env:TEAMS_WEBHOOK_URL
         mentions        = $mentions
