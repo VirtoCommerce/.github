@@ -9,5 +9,6 @@
   "vc-module-posthog",
   "vc-module-ui-migration",
   "vc-module-virto-oz-management",
-  "vc-module-workflow"
+  "vc-module-workflow",
+  "virto-oz"
 ]
