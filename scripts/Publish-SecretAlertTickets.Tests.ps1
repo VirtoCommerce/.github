@@ -94,12 +94,13 @@ Describe 'Publish-SecretAlertTickets' {
             $fields.priority.name | Should -Be 'High'
             $fields.assignee.accountId | Should -Be '557058:b292f113-edff-4938-8838-268a331f7548'
             $fields.labels | Should -Be @('secret-alerts')
+            $fields.summary | Should -Not -BeLike '*wave*'
             $fields.customfield_10021 | Should -Be 77
             $fake.writes[0].Body.properties[0].key | Should -Be 'secret-alerts'
             $fake.writes[0].Body.properties[0].value.alerts | Should -Be @('repo-a#1')
         }
 
-        It 'puts repositories with active keys first, one row each, up to 4 per wave' {
+        It 'puts repositories with active keys first, one row each' {
             $fake.alerts = @(
                 (New-Alert 'repo-e' 9 'unknown'), (New-Alert 'repo-d' 8 'unknown'), (New-Alert 'repo-c' 7 'unknown'),
                 (New-Alert 'repo-b' 6 'active'),
@@ -109,11 +110,11 @@ Describe 'Publish-SecretAlertTickets' {
             & $scriptPath
 
             Get-TableRows $fake.writes[0].Body.fields.description.content | Should -Be @(
-                '1 | repo-a | 2 (#3, #4) | 1 (#5) | To do'
-                '1 | repo-b | 1 (#6) | 0 | To do'
-                '1 | repo-c | 0 | 1 (#7) | To do'
-                '1 | repo-d | 0 | 1 (#8) | To do'
-                '2 | repo-e | 0 | 1 (#9) | To do'
+                'repo-a | 2 (#3, #4) | 1 (#5) | To do'
+                'repo-b | 1 (#6) | 0 | To do'
+                'repo-c | 0 | 1 (#7) | To do'
+                'repo-d | 0 | 1 (#8) | To do'
+                'repo-e | 0 | 1 (#9) | To do'
             )
         }
 
@@ -136,7 +137,7 @@ Describe 'Publish-SecretAlertTickets' {
 
             & $scriptPath
 
-            Get-TableRows $fake.writes[0].Body.fields.description.content | Should -BeLike '1 | repo-a | 0 | 25 (#1, *, #20, ...) | To do'
+            Get-TableRows $fake.writes[0].Body.fields.description.content | Should -BeLike 'repo-a | 0 | 25 (#1, *, #20, ...) | To do'
             $fake.writes[0].Body.properties[0].value.alerts | Should -HaveCount 25
         }
 
@@ -153,7 +154,7 @@ Describe 'Publish-SecretAlertTickets' {
 
             & $scriptPath
 
-            Get-TableRows $fake.writes[0].Body.fields.description.content | Should -Be @('1 | repo-a | 0 | 1 (#1) | To do')
+            Get-TableRows $fake.writes[0].Body.fields.description.content | Should -Be @('repo-a | 0 | 1 (#1) | To do')
         }
 
         It 'reports alerts of generic patterns too' {
@@ -184,8 +185,10 @@ Describe 'Publish-SecretAlertTickets' {
             $fake.writes.Count | Should -Be 2
             $rows = Get-TableRows $fake.writes[0].Body.fields.description.content
             $rows | Should -HaveCount 20
-            $rows[0] | Should -BeLike '1 | repo-z |*'
+            $rows[0] | Should -BeLike 'repo-z |*'
             Get-TableRows $fake.writes[1].Body.fields.description.content | Should -HaveCount 6
+            $fake.writes[0].Body.fields.summary | Should -BeLike '*, wave 1 of 2'
+            $fake.writes[1].Body.fields.summary | Should -BeLike '*, wave 2 of 2'
             @($fake.writes.Body.properties.value.alerts | Sort-Object -Unique).Count | Should -Be 26
         }
 
@@ -248,7 +251,7 @@ Describe 'Publish-SecretAlertTickets' {
             & $scriptPath
 
             $fake.writes.Path | Should -Be @('/rest/api/3/issue/VCST-1/comment', '/rest/api/3/issue/VCST-1/properties/secret-alerts')
-            Get-TableRows $fake.writes[0].Body.body.content | Should -Be @('1 | repo-b | 0 | 1 (#2) | To do')
+            Get-TableRows $fake.writes[0].Body.body.content | Should -Be @('repo-b | 0 | 1 (#2) | To do')
             $fake.writes[1].Body.alerts | Should -Be @('repo-a#1', 'repo-b#2')
         }
 
@@ -331,6 +334,18 @@ Describe 'Publish-SecretAlertTickets' {
 
             $fake.writes.Path | Should -Be '/rest/api/3/issue'
             $fake.writes[0].Body.properties[0].value.alerts | Should -Be @('repo-21#21')
+        }
+
+        It 'keeps the wave in the title of a rewritten ticket' {
+            $fake.alerts = @((New-Alert 'repo-a' 1 'active'), (New-Alert 'repo-b' 2 'unknown'))
+            $ticket = New-Ticket 'VCST-1' 'new' @('repo-a#1')
+            $ticket.properties.'secret-alerts' | Add-Member wave '2 of 2'
+            $fake.tickets = @($ticket)
+
+            & $scriptPath
+
+            $fake.writes[0].Body.fields.summary | Should -BeLike '*, wave 2 of 2'
+            $fake.writes[0].Body.properties[0].value.wave | Should -Be '2 of 2'
         }
 
         It 'does not repeat the alerts of a renamed repository' {

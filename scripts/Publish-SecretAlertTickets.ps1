@@ -1,7 +1,7 @@
 #requires -Version 7.4
 <#
 .SYNOPSIS
-    Reports the open GitHub secret alerts of the public repositories in Jira, grouped into waves of repositories.
+    Reports the open GitHub secret alerts of the public repositories in Jira, one ticket per wave of repositories.
 
 .DESCRIPTION
     Reads every open secret alert of the organization, without the key values, and keeps the ones whose key is
@@ -51,9 +51,9 @@ $sprintField = 'customfield_10021'
 $assigneeAccountId = '557058:b292f113-edff-4938-8838-268a331f7548'
 # Marks the tickets, and names the issue property with their alerts.
 $label = 'secret-alerts'
-$repositoriesPerWave = 4
-# 5 waves. Jira limits a description to 32767 characters, and one with 30 repositories has more as JSON.
-$repositoriesPerTicket = 20
+# A wave is one ticket: more repositories than this are too many for one. Jira limits a description to 32767 characters,
+# and one with 30 repositories has more as JSON.
+$maxRepositoriesPerWave = 20
 # GitHub lists alerts of these patterns only when they are asked for by name:
 # https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns
 $genericSecretTypes = @(
@@ -140,29 +140,21 @@ function Get-CountCell($Alerts, [string] $Repository, [string] $Validity) {
     @{ Nodes = @((New-Text "$($Alerts.Count)" $url), (New-Text " ($numbers)")) }
 }
 
-# One row per repository, the ones with active keys first, numbered into waves in that order.
+# One row per repository, the ones with active keys first.
 function Get-RepositoryRow($Alerts) {
-    $rows = $Alerts | Group-Object Repository | ForEach-Object {
+    $Alerts | Group-Object Repository | ForEach-Object {
         [pscustomobject]@{
-            Wave       = 0
             Repository = $_.Name
             Active     = @($_.Group | Where-Object Active)
             Unchecked  = @($_.Group | Where-Object { -not $_.Active })
         }
     } | Sort-Object @{ Expression = { $_.Active.Count }; Descending = $true }, @{ Expression = { $_.Unchecked.Count }; Descending = $true }, Repository
-
-    $index = 0
-    foreach ($row in $rows) {
-        $row.Wave = [int] [Math]::Floor($index++ / $repositoriesPerWave) + 1
-        $row
-    }
 }
 
 function New-AlertTable($Alerts) {
-    $rows = @(New-Row 'tableHeader' @('Wave', 'Repository', 'Active', 'Could not be checked', 'Status' | ForEach-Object { @{ Nodes = New-Text $_ } }))
+    $rows = @(New-Row 'tableHeader' @('Repository', 'Active', 'Could not be checked', 'Status' | ForEach-Object { @{ Nodes = New-Text $_ } }))
     foreach ($row in Get-RepositoryRow $Alerts) {
         $rows += New-Row 'tableCell' @(
-            @{ Nodes = New-Text "$($row.Wave)" }
             @{ Nodes = New-Text $row.Repository "https://github.com/$organization/$($row.Repository)" }
             Get-CountCell $row.Active $row.Repository 'active'
             Get-CountCell $row.Unchecked $row.Repository 'unknown'
@@ -174,10 +166,11 @@ function New-AlertTable($Alerts) {
 
 function New-Document($Content) { @{ type = 'doc'; version = 1; content = @($Content) } }
 
-function Get-TicketFields($Alerts) {
+# $Wave: "1 of 2" when one run needs several tickets, otherwise empty.
+function Get-TicketFields($Alerts, [string] $Wave) {
     $repositoryCount = @($Alerts.Repository | Sort-Object -Unique).Count
     @{
-        summary     = "[Secret alerts] $($Alerts.Count) in $repositoryCount public repo(s), $(Get-Date -Format 'yyyy-MM-dd')"
+        summary     = "[Secret alerts] $($Alerts.Count) in $repositoryCount public repo(s), $(Get-Date -Format 'yyyy-MM-dd')$(if ($Wave) { ", wave $Wave" })"
         description = New-Document @(
             New-Paragraph (New-Text '*** Automatic ticket from GitHub secret scanning ***')
             New-Paragraph (New-Text 'Rotate every key below, then close its alert in GitHub. These keys still work, or GitHub could not check them. Private keys, connection strings and passwords are in the Generic list of the alerts page.')
@@ -186,8 +179,8 @@ function Get-TicketFields($Alerts) {
         )
     }
 }
-# The value of the issue property.
-function Get-AlertList($Alerts) { @{ alerts = @($Alerts.Id) } }
+# The value of the issue property. The wave is kept for the title of a rewritten ticket.
+function Get-TicketState($Alerts, [string] $Wave) { @{ alerts = @($Alerts.Id); wave = $Wave } }
 
 # --- Jira ---
 function Get-OpenTicket {
@@ -206,7 +199,7 @@ function Get-OpenTicket {
                 $script:phase = "checking the open Jira tickets: one has the label $label but no list of alerts, remove the label or close it"
                 throw "$($issue.key) has the label $label but no list of alerts: remove the label or close it."
             }
-            [pscustomobject]@{ Key = $issue.key; NotStarted = $issue.fields.status.statusCategory.key -eq 'new'; AlertIds = $alertIds }
+            [pscustomobject]@{ Key = $issue.key; NotStarted = $issue.fields.status.statusCategory.key -eq 'new'; AlertIds = $alertIds; Wave = "$($issue.properties.$label.wave)" }
         }
         $query.nextPageToken = $page.nextPageToken
     } while ($page.nextPageToken)
@@ -228,12 +221,11 @@ function Get-ActiveSprintId {
     ($sprints | Where-Object originBoardId -EQ $sprintBoardId | Select-Object -First 1).id
 }
 
-function Write-DryRun([string] $Action, $Alerts) {
+function Write-DryRun([string] $Action, $Alerts, [string] $Wave) {
     Write-Host "Dry run: would $Action"
-    Write-Host "Task, priority High: $((Get-TicketFields $Alerts).summary)"
+    Write-Host "Task, priority High: $((Get-TicketFields $Alerts $Wave).summary)"
     Get-RepositoryRow $Alerts | ForEach-Object {
         [pscustomobject]@{
-            Wave                   = $_.Wave
             Repository             = $_.Repository
             Active                 = $_.Active.Count
             'Could not be checked' = $_.Unchecked.Count
@@ -242,41 +234,42 @@ function Write-DryRun([string] $Action, $Alerts) {
 }
 
 # $TicketAlerts: all the alerts the ticket has to list, $NewAlerts included.
-function Update-JiraTicket([string] $Key, $TicketAlerts, $NewAlerts) {
-    $editedFields = @(Get-EditedField $Key)
+function Update-JiraTicket($Ticket, $TicketAlerts, $NewAlerts) {
+    $key = $Ticket.Key
+    $editedFields = @(Get-EditedField $key)
     $descriptionEdited = $editedFields -contains 'description'
     if ($DryRun) {
-        if ($descriptionEdited) { Write-DryRun "comment on $Key, whose description was edited" $NewAlerts }
-        else { Write-DryRun "rewrite $Key" $TicketAlerts }
+        if ($descriptionEdited) { Write-DryRun "comment on $key, whose description was edited" $NewAlerts $Ticket.Wave }
+        else { Write-DryRun "rewrite $key" $TicketAlerts $Ticket.Wave }
         return
     }
 
     $script:phase = 'updating the Jira ticket'
     if ($descriptionEdited) {
         $comment = New-Document @((New-Paragraph (New-Text 'New alerts. The description was edited, so they are not added there.')), (New-AlertTable $NewAlerts))
-        Invoke-Jira Post "/rest/api/3/issue/$Key/comment" @{ body = $comment } | Out-Null
+        Invoke-Jira Post "/rest/api/3/issue/$key/comment" @{ body = $comment } | Out-Null
         # In this order a failure repeats the comment in the next run; in the other one it would lose the alerts.
         $script:phase = 'saving the list of alerts after commenting on the Jira ticket'
-        Invoke-Jira Put "/rest/api/3/issue/$Key/properties/$label" (Get-AlertList $TicketAlerts) | Out-Null
+        Invoke-Jira Put "/rest/api/3/issue/$key/properties/$label" (Get-TicketState $TicketAlerts $Ticket.Wave) | Out-Null
     }
     else {
-        $fields = Get-TicketFields $TicketAlerts
+        $fields = Get-TicketFields $TicketAlerts $Ticket.Wave
         if ($editedFields -contains 'summary') { $fields.Remove('summary') }
-        Invoke-Jira Put "/rest/api/3/issue/$Key" @{ fields = $fields; properties = @(@{ key = $label; value = Get-AlertList $TicketAlerts }) } | Out-Null
+        Invoke-Jira Put "/rest/api/3/issue/$key" @{ fields = $fields; properties = @(@{ key = $label; value = Get-TicketState $TicketAlerts $Ticket.Wave }) } | Out-Null
     }
-    Write-Host "Added $($NewAlerts.Count) alerts to $Key."
+    Write-Host "Added $($NewAlerts.Count) alerts to $key."
 }
 
-function New-JiraTicket($Alerts) {
+function New-JiraTicket($Alerts, [string] $Wave) {
     $script:phase = 'looking up the active sprint'
     # None between two sprints: the ticket is then created without one.
     $sprintId = if ($env:JIRA_TOKEN) { Get-ActiveSprintId }
     if ($DryRun) {
-        Write-DryRun 'create a ticket' $Alerts
+        Write-DryRun 'create a ticket' $Alerts $Wave
         return
     }
 
-    $fields = Get-TicketFields $Alerts
+    $fields = Get-TicketFields $Alerts $Wave
     $fields.project = @{ key = $jiraProject }
     $fields.issuetype = @{ name = 'Task' }
     $fields.priority = @{ name = 'High' }
@@ -285,7 +278,7 @@ function New-JiraTicket($Alerts) {
     if ($sprintId) { $fields.$sprintField = $sprintId }
 
     $script:phase = 'creating the Jira ticket'
-    $created = Invoke-Jira Post '/rest/api/3/issue' @{ fields = $fields; properties = @(@{ key = $label; value = Get-AlertList $Alerts }) }
+    $created = Invoke-Jira Post '/rest/api/3/issue' @{ fields = $fields; properties = @(@{ key = $label; value = Get-TicketState $Alerts $Wave }) }
     Write-Host "Created $jiraBaseUrl/browse/$($created.key) with $($Alerts.Count) alerts."
 }
 
@@ -308,15 +301,18 @@ function Publish-Ticket {
 
     foreach ($ticket in $tickets | Where-Object NotStarted) {
         $ticketAlerts = @($alerts | Where-Object { $_.Id -in $ticket.AlertIds -or $_.Id -in $newAlerts.Id })
-        if (@($ticketAlerts.Repository | Sort-Object -Unique).Count -le $repositoriesPerTicket) {
-            Update-JiraTicket $ticket.Key $ticketAlerts $newAlerts
+        if (@($ticketAlerts.Repository | Sort-Object -Unique).Count -le $maxRepositoriesPerWave) {
+            Update-JiraTicket $ticket $ticketAlerts $newAlerts
             return
         }
     }
 
     $rows = @(Get-RepositoryRow $newAlerts)
-    for ($start = 0; $start -lt $rows.Count; $start += $repositoriesPerTicket) {
-        New-JiraTicket @($rows | Select-Object -Skip $start -First $repositoriesPerTicket | ForEach-Object { $_.Active + $_.Unchecked })
+    $waveCount = [int] [Math]::Ceiling($rows.Count / $maxRepositoriesPerWave)
+    foreach ($number in 1..$waveCount) {
+        $waveRows = $rows | Select-Object -Skip (($number - 1) * $maxRepositoriesPerWave) -First $maxRepositoriesPerWave
+        $wave = if ($waveCount -gt 1) { "$number of $waveCount" }
+        New-JiraTicket @($waveRows | ForEach-Object { $_.Active + $_.Unchecked }) $wave
     }
 }
 
