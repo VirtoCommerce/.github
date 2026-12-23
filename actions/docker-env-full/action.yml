@@ -115,6 +115,28 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # A private repository's runner has about 5 GB free once the images, the platform and the
+    # database are in: the search engine passes its 90% disk watermark and stops allocating new
+    # indices, so indexing times out. Public repositories have the room and skip this.
+    # First step: the prune must not remove an image this action loads or builds.
+    - name: Prepare the runner (disk space, vm.max_map_count)
+      if: ${{ github.event.repository.private }}
+      shell: bash
+      run: |
+        df -h /
+        sudo rm -rf \
+          /usr/local/lib/android \
+          /opt/ghc /usr/local/.ghcup \
+          /opt/hostedtoolcache/CodeQL \
+          /usr/local/share/boost \
+          /usr/share/swift \
+          /usr/local/julia* \
+          /usr/local/share/chromium \
+          /opt/microsoft/msedge /opt/google/chrome || true
+        docker image prune -af > /dev/null || true
+        sudo sysctl -w vm.max_map_count=262144
+        df -h /
+
     - name: Resolve search provider
       shell: pwsh
       env:
