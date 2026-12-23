@@ -330,7 +330,7 @@ jobs:
       # permission is Members read. Adding a permission to the app widens this token too.
       - name: Create GitHub App token (new repository)
         id: repo-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.4.0 # zizmor: ignore[github-app] needs Variables, see above
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0 # zizmor: ignore[github-app] needs Variables, see above
         with:
           client-id: ${{ vars.MODULE_REPO_MGMT_APP_CLIENT_ID }}
           private-key: ${{ secrets.MODULE_REPO_MGMT_APP_PRIVATE_KEY }}
