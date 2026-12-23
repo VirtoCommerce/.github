@@ -661,7 +661,7 @@ runs:
       if: failure()
       shell: bash
       run: |
-        for C in virtocommerce-vc-platform-web-1 virtocommerce-vc-db-1; do
+        for C in virtocommerce-vc-platform-web-1 virtocommerce-vc-db-1 virtocommerce-search-1; do
           docker container inspect "$C" > /dev/null 2>&1 || continue
           echo "::group::$C log"
           docker logs --tail 500 "$C" 2>&1
