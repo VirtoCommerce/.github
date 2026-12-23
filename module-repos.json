@@ -28,6 +28,7 @@
   "vc-module-contract",
   "vc-module-core",
   "vc-module-customer",
+  "vc-module-customer-activity",
   "vc-module-customer-export-import",
   "vc-module-customer-review",
   "vc-module-cyber-source",
