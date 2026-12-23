@@ -5,12 +5,23 @@ param(
     [string]$title,
     [string]$workflowName,
     [string]$buildId,
-    [string]$githubRepo
+    [string]$githubRepo,
+    # An informational message: no alarm sign, no request to check.
+    [switch]$neutral
 )
 # No mentions ('@()' evaluates to $null) must not become an empty <at></at> and a mention without an id.
 $mentions = @($mentions | Where-Object { $_ })
 $mentionTags = ($mentions | ForEach-Object { "<at>$($_.name)</at>" }) -join ", "
-$checkText = if ($mentionTags) { "$mentionTags please check" } else { 'Please check' }
+if ($neutral) {
+    $titleText = $title
+    $titleColor = 'Default'
+    $pipelineText = "$mentionTags Pipeline".Trim()
+}
+else {
+    $titleText = "🚨 $title"
+    $titleColor = 'Attention'
+    $pipelineText = if ($mentionTags) { "$mentionTags please check pipeline" } else { 'Please check pipeline' }
+}
 $body = @{
     type        = "message"
     attachments = @(@{
@@ -22,14 +33,15 @@ $body = @{
                 body    = @(
                     @{
                         type   = "TextBlock"
-                        text   = "🚨 $title"
+                        text   = $titleText
                         weight = "Bolder"
-                        color  = "Attention"
+                        color  = $titleColor
                         size   = "Large"
+                        wrap   = $true
                     },
                     @{
                         type = "TextBlock"
-                        text = "$checkText pipeline **$workflowName** - Run **$buildId** - [View Run](https://github.com/$githubRepo/actions/runs/$buildId)"
+                        text = "$pipelineText **$workflowName** - Run **$buildId** - [View Run](https://github.com/$githubRepo/actions/runs/$buildId)"
                         wrap = $true
                     }
                 )

@@ -90,6 +90,34 @@ You can also use `main` as version tag to use latest version from the main branc
 
 A platform fix needs no exception. A module's `deps.json` keeps the package versions the module was built against, but for every managed assembly in its own `deps.json` the platform loads its own copy for all modules. So `docker-image-vulnerability-process.yml` drops a finding in a module's `deps.json` when the platform in the same image has that package in a version the vulnerability does not affect; the run summary lists what it dropped. It does so only for managed packages named like their assembly (the prefix list is in the step); a package with native assets is loaded per module, so its findings stay.
 
+## Secret alert tickets
+
+[`secret-alert-tickets.yml`](.github/workflows/secret-alert-tickets.yml) reads the open GitHub secret alerts of the public repositories once a day and reports the ones whose key is active or could not be checked in one Jira ticket ([VCST-7416](https://virtocommerce.atlassian.net/browse/VCST-7416)). The rules are in the header of [`Publish-SecretAlertTickets.ps1`](scripts/Publish-SecretAlertTickets.ps1).
+
+The logs here are public, so the steps print only fixed texts such as `Finished.` or `Failed.`. Keep it that way: no repository names, alert or ticket numbers, counts or error texts in logs, step outputs, run summaries, comments or tests.
+
+**Setup** (by a repository admin and an organization owner)
+
+- GitHub App: repository permission **Secret scanning alerts: read** (metadata: read comes with it) and nothing else, no webhook, installed on selected repositories: the public ones. A new public repository has to be added to the installation.
+- Environment `secret-alerts`: deployment branches and tags limited to a rule of type **branch** for `main`, no reviewers (the run is daily). Create it with this rule before merging the workflow and before adding the secrets: GitHub creates a missing environment on the first run, without any rules. Whoever can push to `main` can read the secrets, so they depend on the ruleset above too.
+- In the environment, not in the repository: variable `SECRET_ALERTS_APP_CLIENT_ID`; secrets `SECRET_ALERTS_APP_PRIVATE_KEY`, `SECRET_ALERTS_JIRA_USER` (the account's email) and `SECRET_ALERTS_JIRA_TOKEN`.
+- Jira account: one that nobody edits tickets with, because the script takes edits by its own account for its own. It has to browse, create, edit, assign and comment on issues of the project, and put them in a sprint.
+- `TEAMS_WEBHOOK_URL` and `TEAMS_MENTIONS` stay in the repository: other workflows that post to Teams use them too.
+
+**When a run fails**, the Teams message says what it was doing, with the HTTP status if there is one. `failed while signing in to Jira (HTTP 401)` is an expired Jira token. For the rest, run it locally, where the output is not public:
+
+```powershell
+$env:GH_TOKEN = gh auth token
+$env:JIRA_USER = Read-Host 'Jira email'
+$env:JIRA_TOKEN = Read-Host 'Jira API token' -MaskInput
+./scripts/Publish-SecretAlertTickets.ps1 -DryRun
+Remove-Item Env:GH_TOKEN, Env:JIRA_USER, Env:JIRA_TOKEN
+```
+
+This needs access to the organization's secret alerts (owner or security manager) and changes nothing. Without the two Jira lines it does not read Jira, so it shows every alert as new. It uses your own access and does not write, so for a failure while creating or updating a ticket check the permissions of the job's Jira account, and for one while reading alerts the installation of the GitHub App. Tests: `Invoke-Pester ./scripts/Publish-SecretAlertTickets.Tests.ps1`.
+
+A message also comes every Monday, with the number of repositories covered or the failure. No message on a Monday means that the schedule has stopped or that Teams did not take the message: look at the latest runs of the workflow.
+
 ## Supply-chain security: pinned third-party actions
 
 Every third-party `uses:` reference in this repo (anything not under `VirtoCommerce/*`) is pinned to a full 40-character commit SHA with a trailing `# tag` comment, per the [GitHub Actions hardening guide](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#using-third-party-actions). Tags are mutable; SHAs are not.
