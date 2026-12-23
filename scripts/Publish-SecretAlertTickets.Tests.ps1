@@ -4,7 +4,8 @@
 BeforeAll {
     $script:scriptPath = Join-Path $PSScriptRoot 'Publish-SecretAlertTickets.ps1'
 
-    # The repository's id is its name unless given, so the ids in the tickets stay readable: "repo-a#1".
+    # An alert as GitHub returns it. The repository's id is its name unless given, so the ids in the tickets stay
+    # readable: "repo-a#1".
     function New-Alert([string] $Repository, [int] $Number, [string] $Validity, [bool] $Private = $false, [string] $RepositoryId = $Repository) {
         [pscustomobject]@{
             number     = $Number
@@ -14,16 +15,29 @@ BeforeAll {
         }
     }
 
+    # A ticket as the Jira search returns it. $StatusCategory: new, indeterminate (in progress) or done.
     function New-Ticket([string] $Key, [string] $StatusCategory, [string[]] $Alerts) {
+        $status = [pscustomobject]@{ statusCategory = [pscustomobject]@{ key = $StatusCategory } }
+        $state = [pscustomobject]@{ alerts = $Alerts }
         [pscustomobject]@{
             key        = $Key
-            fields     = [pscustomobject]@{ status = [pscustomobject]@{ statusCategory = [pscustomobject]@{ key = $StatusCategory } } }
-            properties = [pscustomobject]@{ 'secret-alerts' = [pscustomobject]@{ alerts = $Alerts } }
+            fields     = [pscustomobject]@{ status = $status }
+            properties = [pscustomobject]@{ 'secret-alerts' = $state }
         }
     }
 
+    # An entry of a ticket's changelog. 'me' is the account of the script.
+    function New-Change([string] $Field, [string] $By) {
+        [pscustomobject]@{
+            author = [pscustomobject]@{ accountId = $By }
+            items  = @([pscustomobject]@{ fieldId = $Field })
+        }
+    }
+
+    # What Invoke-RestMethod throws for an HTTP error; $Message is the body of the answer.
     function New-HttpError([int] $Status, [string] $Message) {
-        $exception = [Microsoft.PowerShell.Commands.HttpResponseException]::new($Message, [System.Net.Http.HttpResponseMessage]::new($Status))
+        $response = [System.Net.Http.HttpResponseMessage]::new($Status)
+        $exception = [Microsoft.PowerShell.Commands.HttpResponseException]::new($Message, $response)
         $record = [System.Management.Automation.ErrorRecord]::new($exception, 'Http', 'InvalidOperation', $null)
         $record.ErrorDetails = $Message
         $record
@@ -32,16 +46,22 @@ BeforeAll {
     # The rows of the ticket's table as text, without the header.
     function Get-TableRows($Content) {
         $table = @($Content | Where-Object { $_.type -eq 'table' })[0]
-        @($table.content | Select-Object -Skip 1 | ForEach-Object {
-                (@($_.content) | ForEach-Object { (@($_.content[0].content) | ForEach-Object { $_.text }) -join '' }) -join ' | '
-            })
+        $rows = $table.content | Select-Object -Skip 1
+        foreach ($row in $rows) {
+            $cells = foreach ($cell in $row.content) {
+                $cell.content[0].content.text -join ''
+            }
+            $cells -join ' | '
+        }
     }
 }
 
 Describe 'Publish-SecretAlertTickets' {
     BeforeEach {
         $script:savedEnvironment = @{}
-        foreach ($name in 'GH_TOKEN', 'JIRA_USER', 'JIRA_TOKEN', 'GITHUB_ACTIONS') { $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name) }
+        foreach ($name in 'GH_TOKEN', 'JIRA_USER', 'JIRA_TOKEN', 'GITHUB_ACTIONS') {
+            $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
         $env:GH_TOKEN = $env:JIRA_USER = $env:JIRA_TOKEN = 'dummy'
         $env:GITHUB_ACTIONS = $null
 
@@ -59,24 +79,41 @@ Describe 'Publish-SecretAlertTickets' {
 
         # Anything not listed here must fail the test, not reach the network.
         Mock Invoke-RestMethod { throw "Unexpected call: $Method $Uri" }
-        Mock Invoke-RestMethod { if ("$Uri" -like '*secret_type=*rsa_private_key*') { $fake.genericAlerts } else { $fake.alerts } } -ParameterFilter {
-            "$Uri" -like 'https://api.github.com/orgs/*/secret-scanning/alerts*'
-        }
-        Mock Invoke-RestMethod { [pscustomobject]@{ issues = $fake.tickets } } -ParameterFilter { "$Uri" -like '*/rest/api/3/search/jql' }
-        Mock Invoke-RestMethod { [pscustomobject]@{ values = $fake.sprints } } -ParameterFilter { "$Uri" -like '*/rest/agile/1.0/board/126/sprint*' }
-        Mock Invoke-RestMethod { [pscustomobject]@{ accountId = 'me' } } -ParameterFilter { "$Uri" -like '*/rest/api/3/myself' }
-        Mock Invoke-RestMethod { [pscustomobject]@{ values = $fake.changelog; isLast = $true } } -ParameterFilter { "$Uri" -like '*/changelog*' }
         Mock Invoke-RestMethod {
-            $fake.writes.Add([pscustomobject]@{
-                    Method = "$Method"; Path = ([uri] "$Uri").AbsolutePath
-                    Body   = [Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json -Depth 100
-                })
+            if ("$Uri" -like '*secret_type=*rsa_private_key*') {
+                $fake.genericAlerts
+            }
+            else {
+                $fake.alerts
+            }
+        } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/secret-scanning/alerts*' }
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{ issues = $fake.tickets }
+        } -ParameterFilter { "$Uri" -like '*/rest/api/3/search/jql' }
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{ values = $fake.sprints }
+        } -ParameterFilter { "$Uri" -like '*/rest/agile/1.0/board/126/sprint*' }
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{ accountId = 'me' }
+        } -ParameterFilter { "$Uri" -like '*/rest/api/3/myself' }
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{ values = $fake.changelog; isLast = $true }
+        } -ParameterFilter { "$Uri" -like '*/changelog*' }
+        Mock Invoke-RestMethod {
+            $write = [pscustomobject]@{
+                Method = "$Method"
+                Path   = ([uri] "$Uri").AbsolutePath
+                Body   = [Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json -Depth 100
+            }
+            $fake.writes.Add($write)
             [pscustomobject]@{ key = 'VCST-900' }
         } -ParameterFilter { "$Uri" -match '/rest/api/3/issue(/VCST-\d+(/comment|/properties/secret-alerts)?)?$' }
     }
 
     AfterEach {
-        foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
+        foreach ($name in $savedEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+        }
     }
 
     Context 'New ticket' {
@@ -127,9 +164,10 @@ Describe 'Publish-SecretAlertTickets' {
             & $scriptPath
 
             $json = $fake.writes[0].Body.fields.description | ConvertTo-Json -Depth 100
-            $json | Should -Match ([regex]::Escape('https://github.com/VirtoCommerce/repo-a/security/secret-scanning?query=is%3Aopen+validity%3Aactive'))
-            $json | Should -Match ([regex]::Escape('https://github.com/VirtoCommerce/repo-a/security/secret-scanning/3"'))
-            $json | Should -Match ([regex]::Escape('https://github.com/VirtoCommerce/repo-b/security/secret-scanning?query=is%3Aopen+validity%3Aunknown'))
+            $organizationUrl = 'https://github.com/VirtoCommerce'
+            $json.Contains("$organizationUrl/repo-a/security/secret-scanning?query=is%3Aopen+validity%3Aactive") | Should -BeTrue
+            $json.Contains("$organizationUrl/repo-a/security/secret-scanning/3`"") | Should -BeTrue
+            $json.Contains("$organizationUrl/repo-b/security/secret-scanning?query=is%3Aopen+validity%3Aunknown") | Should -BeTrue
         }
 
         It 'shows the count and the first 20 numbers of many alerts' {
@@ -168,7 +206,10 @@ Describe 'Publish-SecretAlertTickets' {
 
         It 'reads every page of alerts' {
             # Invoke-RestMethod -FollowRelLink returns one array per page.
-            Mock Invoke-RestMethod { , @(New-Alert 'repo-a' 1 'active'); , @(New-Alert 'repo-b' 2 'active') } -ParameterFilter {
+            Mock Invoke-RestMethod {
+                , @(New-Alert 'repo-a' 1 'active')
+                , @(New-Alert 'repo-b' 2 'active')
+            } -ParameterFilter {
                 $FollowRelLink -and "$Uri" -like '*/orgs/*/secret-scanning/alerts*' -and "$Uri" -notlike '*secret_type=*'
             }
 
@@ -178,7 +219,10 @@ Describe 'Publish-SecretAlertTickets' {
         }
 
         It 'splits more than 20 repositories into several tickets, active keys first' {
-            $fake.alerts = @(1..25 | ForEach-Object { New-Alert ('repo-{0:d2}' -f $_) $_ 'unknown' }) + (New-Alert 'repo-z' 99 'active')
+            $fake.alerts = @(
+                1..25 | ForEach-Object { New-Alert "repo-$_" $_ 'unknown' }
+                New-Alert 'repo-z' 99 'active'
+            )
 
             & $scriptPath
 
@@ -246,7 +290,7 @@ Describe 'Publish-SecretAlertTickets' {
         It 'comments the new alerts when somebody else edited the description' {
             $fake.alerts = @((New-Alert 'repo-a' 1 'active'), (New-Alert 'repo-b' 2 'unknown'))
             $fake.tickets = @(New-Ticket 'VCST-1' 'new' @('repo-a#1'))
-            $fake.changelog = @([pscustomobject]@{ author = [pscustomobject]@{ accountId = 'reviewer' }; items = @([pscustomobject]@{ fieldId = 'description' }) })
+            $fake.changelog = @(New-Change 'description' -By 'reviewer')
 
             & $scriptPath
 
@@ -259,8 +303,8 @@ Describe 'Publish-SecretAlertTickets' {
             $fake.alerts = @((New-Alert 'repo-a' 1 'active'), (New-Alert 'repo-b' 2 'unknown'))
             $fake.tickets = @(New-Ticket 'VCST-1' 'new' @('repo-a#1'))
             $fake.changelog = @(
-                [pscustomobject]@{ author = [pscustomobject]@{ accountId = 'me' }; items = @([pscustomobject]@{ fieldId = 'description' }) }
-                [pscustomobject]@{ author = [pscustomobject]@{ accountId = 'reviewer' }; items = @([pscustomobject]@{ fieldId = 'assignee' }) }
+                (New-Change 'description' -By 'me')
+                (New-Change 'assignee' -By 'reviewer')
             )
 
             & $scriptPath
@@ -271,7 +315,7 @@ Describe 'Publish-SecretAlertTickets' {
         It 'keeps a summary that somebody else edited' {
             $fake.alerts = @((New-Alert 'repo-a' 1 'active'), (New-Alert 'repo-b' 2 'unknown'))
             $fake.tickets = @(New-Ticket 'VCST-1' 'new' @('repo-a#1'))
-            $fake.changelog = @([pscustomobject]@{ author = [pscustomobject]@{ accountId = 'reviewer' }; items = @([pscustomobject]@{ fieldId = 'summary' }) })
+            $fake.changelog = @(New-Change 'summary' -By 'reviewer')
 
             & $scriptPath
 
@@ -294,7 +338,7 @@ Describe 'Publish-SecretAlertTickets' {
             Mock Invoke-RestMethod {
                 $second = "$Uri" -like '*startAt=1&*'
                 [pscustomobject]@{
-                    values = @([pscustomobject]@{ author = [pscustomobject]@{ accountId = 'reviewer' }; items = @([pscustomobject]@{ fieldId = $second ? 'description' : 'status' }) })
+                    values = @(New-Change ($second ? 'description' : 'status') -By 'reviewer')
                     isLast = $second
                 }
             } -ParameterFilter { "$Uri" -like '*/changelog*' }
@@ -307,8 +351,15 @@ Describe 'Publish-SecretAlertTickets' {
         It 'does not repeat alerts of a ticket on the second search page' {
             $fake.alerts = @((New-Alert 'repo-a' 1 'active'), (New-Alert 'repo-b' 2 'active'))
             Mock Invoke-RestMethod {
-                if ([Text.Encoding]::UTF8.GetString($Body) -like '*"nextPageToken":"page2"*') { [pscustomobject]@{ issues = @(New-Ticket 'VCST-1' 'indeterminate' @('repo-b#2')) } }
-                else { [pscustomobject]@{ issues = @(New-Ticket 'VCST-2' 'indeterminate' @('repo-a#1')); nextPageToken = 'page2' } }
+                if ([Text.Encoding]::UTF8.GetString($Body) -like '*"nextPageToken":"page2"*') {
+                    [pscustomobject]@{ issues = @(New-Ticket 'VCST-1' 'indeterminate' @('repo-b#2')) }
+                }
+                else {
+                    [pscustomobject]@{
+                        issues        = @(New-Ticket 'VCST-2' 'indeterminate' @('repo-a#1'))
+                        nextPageToken = 'page2'
+                    }
+                }
             } -ParameterFilter { "$Uri" -like '*/rest/api/3/search/jql' }
 
             & $scriptPath
@@ -359,7 +410,9 @@ Describe 'Publish-SecretAlertTickets' {
 
         It 'stops on an expired token instead of finding no tickets' {
             $fake.alerts = @(New-Alert 'repo-a' 1 'active')
-            Mock Invoke-RestMethod { throw (New-HttpError 401 'Unauthorized') } -ParameterFilter { "$Uri" -like '*/rest/api/3/myself' }
+            Mock Invoke-RestMethod {
+                throw (New-HttpError 401 'Unauthorized')
+            } -ParameterFilter { "$Uri" -like '*/rest/api/3/myself' }
 
             { & $scriptPath -MessagePath $messagePath } | Should -Throw
 
@@ -419,7 +472,9 @@ Describe 'Publish-SecretAlertTickets' {
         It 'changes nothing in an open ticket (description edited: <edited>)' -ForEach @(@{ edited = $false }, @{ edited = $true }) {
             $fake.alerts = @((New-Alert 'repo-a' 1 'active'), (New-Alert 'repo-b' 2 'unknown'))
             $fake.tickets = @(New-Ticket 'VCST-1' 'new' @('repo-a#1'))
-            if ($edited) { $fake.changelog = @([pscustomobject]@{ author = [pscustomobject]@{ accountId = 'reviewer' }; items = @([pscustomobject]@{ fieldId = 'description' }) }) }
+            if ($edited) {
+                $fake.changelog = @(New-Change 'description' -By 'reviewer')
+            }
 
             $output = (& $scriptPath -DryRun 6>&1 | Out-String)
 
@@ -447,12 +502,19 @@ Describe 'Publish-SecretAlertTickets' {
         It 'writes the number of covered repositories, without archived ones' {
             $fake.repositories = @{ 'repo-a' = 200; 'repo-b' = 404; 'repo-c' = 200; 'repo-d' = 403 }
             Mock Invoke-RestMethod {
-                @($fake.repositories.Keys | ForEach-Object { [pscustomobject]@{ name = $_; archived = $false } }) + [pscustomobject]@{ name = 'old'; archived = $true }
+                foreach ($name in $fake.repositories.Keys) {
+                    [pscustomobject]@{ name = $name; archived = $false }
+                }
+                [pscustomobject]@{ name = 'old'; archived = $true }
             } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/repos?type=public*' }
             Mock Invoke-RestMethod {
                 $status = $fake.repositories[([uri] "$Uri").Segments[3].TrimEnd('/')]
-                if ($status -eq 403) { throw (New-HttpError 403 'Resource not accessible by integration') }
-                if ($status -ne 200) { throw (New-HttpError $status 'Secret scanning is disabled on this repository.') }
+                if ($status -eq 403) {
+                    throw (New-HttpError 403 'Resource not accessible by integration')
+                }
+                if ($status -ne 200) {
+                    throw (New-HttpError $status 'Secret scanning is disabled on this repository.')
+                }
             } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
 
             & $scriptPath -Weekly -MessagePath $messagePath
@@ -464,8 +526,12 @@ Describe 'Publish-SecretAlertTickets' {
         }
 
         It 'fails when no repository is covered' {
-            Mock Invoke-RestMethod { [pscustomobject]@{ name = 'repo-a'; archived = $false } } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/repos?type=public*' }
-            Mock Invoke-RestMethod { throw (New-HttpError 404 'Not Found') } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
+            Mock Invoke-RestMethod {
+                [pscustomobject]@{ name = 'repo-a'; archived = $false }
+            } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/repos?type=public*' }
+            Mock Invoke-RestMethod {
+                throw (New-HttpError 404 'Not Found')
+            } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
 
             { & $scriptPath -Weekly -MessagePath $messagePath } | Should -Throw
 
@@ -481,8 +547,10 @@ Describe 'Publish-SecretAlertTickets' {
         It 'comments before it saves the list, so that a failure loses no alerts' {
             $fake.alerts = @((New-Alert 'repo-a' 1 'active'), (New-Alert 'repo-b' 2 'active'))
             $fake.tickets = @(New-Ticket 'VCST-1' 'new' @('repo-a#1'))
-            $fake.changelog = @([pscustomobject]@{ author = [pscustomobject]@{ accountId = 'reviewer' }; items = @([pscustomobject]@{ fieldId = 'description' }) })
-            Mock Invoke-RestMethod { throw (New-HttpError 500 'raw error') } -ParameterFilter { "$Uri" -like '*/properties/secret-alerts' }
+            $fake.changelog = @(New-Change 'description' -By 'reviewer')
+            Mock Invoke-RestMethod {
+                throw (New-HttpError 500 'raw error')
+            } -ParameterFilter { "$Uri" -like '*/properties/secret-alerts' }
 
             { & $scriptPath -MessagePath $messagePath } | Should -Throw
 
@@ -495,8 +563,12 @@ Describe 'Publish-SecretAlertTickets' {
             @{ tickets = $true; expected = 'updating the Jira ticket' }
         ) {
             $fake.alerts = @((New-Alert 'repo-a' 1 'active'), (New-Alert 'repo-b' 2 'active'))
-            if ($tickets) { $fake.tickets = @(New-Ticket 'VCST-1' 'new' @('repo-a#1')) }
-            Mock Invoke-RestMethod { throw (New-HttpError 400 'raw error about repo-a') } -ParameterFilter { "$Uri" -match '/rest/api/3/issue(/VCST-1)?$' }
+            if ($tickets) {
+                $fake.tickets = @(New-Ticket 'VCST-1' 'new' @('repo-a#1'))
+            }
+            Mock Invoke-RestMethod {
+                throw (New-HttpError 400 'raw error about repo-a')
+            } -ParameterFilter { "$Uri" -match '/rest/api/3/issue(/VCST-1)?$' }
 
             { & $scriptPath -MessagePath $messagePath } | Should -Throw
 
@@ -504,8 +576,12 @@ Describe 'Publish-SecretAlertTickets' {
         }
 
         It 'does not take a rate limit for a repository without secret scanning' {
-            Mock Invoke-RestMethod { [pscustomobject]@{ name = 'repo-a'; archived = $false } } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/repos?type=public*' }
-            Mock Invoke-RestMethod { throw (New-HttpError 403 'You have exceeded a secondary rate limit.') } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
+            Mock Invoke-RestMethod {
+                [pscustomobject]@{ name = 'repo-a'; archived = $false }
+            } -ParameterFilter { "$Uri" -like 'https://api.github.com/orgs/*/repos?type=public*' }
+            Mock Invoke-RestMethod {
+                throw (New-HttpError 403 'You have exceeded a secondary rate limit.')
+            } -ParameterFilter { "$Uri" -like 'https://api.github.com/repos/*' }
 
             { & $scriptPath -Weekly -MessagePath $messagePath } | Should -Throw
 
@@ -513,7 +589,9 @@ Describe 'Publish-SecretAlertTickets' {
         }
 
         It 'says what failed and the HTTP status, but not the error text' {
-            Mock Invoke-RestMethod { throw (New-HttpError 401 'raw error about repo-a') } -ParameterFilter { "$Uri" -like '*/search/jql' }
+            Mock Invoke-RestMethod {
+                throw (New-HttpError 401 'raw error about repo-a')
+            } -ParameterFilter { "$Uri" -like '*/search/jql' }
 
             { & $scriptPath -MessagePath $messagePath } | Should -Throw
 

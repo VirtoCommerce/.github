@@ -15,11 +15,16 @@ Describe 'Send-SecretAlertTicketsMessage' {
         $scriptPath = Join-Path $PSScriptRoot 'Send-SecretAlertTicketsMessage.ps1'
         $messagePath = Join-Path $TestDrive "$([guid]::NewGuid()).txt"
         $sent = @{}
-        Mock Invoke-WebRequest { $sent.Card = ($Body | ConvertFrom-Json -Depth 10).attachments[0].content; [pscustomobject]@{ StatusCode = 202; Content = '' } }
+        Mock Invoke-WebRequest {
+            $sent.Card = ($Body | ConvertFrom-Json -Depth 10).attachments[0].content
+            [pscustomobject]@{ StatusCode = 202; Content = '' }
+        }
     }
 
     AfterEach {
-        foreach ($name in $savedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
+        foreach ($name in $savedEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+        }
     }
 
     It 'sends nothing after an ordinary successful run' {

@@ -3,8 +3,17 @@
 Describe 'post-teams-notification' {
     BeforeEach {
         $sent = @{}
-        Mock Invoke-WebRequest { $sent.Card = ($Body | ConvertFrom-Json -Depth 10).attachments[0].content; [pscustomobject]@{ StatusCode = 202; Content = '' } }
-        $message = @{ teamsWebhookUrl = 'https://example.invalid'; title = 'Title'; workflowName = 'Workflow'; buildId = '1'; githubRepo = 'org/repo' }
+        Mock Invoke-WebRequest {
+            $sent.Card = ($Body | ConvertFrom-Json -Depth 10).attachments[0].content
+            [pscustomobject]@{ StatusCode = 202; Content = '' }
+        }
+        $message = @{
+            teamsWebhookUrl = 'https://example.invalid'
+            title           = 'Title'
+            workflowName    = 'Workflow'
+            buildId         = '1'
+            githubRepo      = 'org/repo'
+        }
         $scriptPath = Join-Path $PSScriptRoot 'post-teams-notification.ps1'
     }
 
