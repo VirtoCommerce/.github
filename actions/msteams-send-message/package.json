@@ -4,14 +4,12 @@
   "description": "Publishes artifact link to PR comment",
   "main": "index.js",
   "dependencies": {
-    "typescript": "^4.3.5",
-    "@actions/core": "^1.4.0",
-    "request": "^2.88.2"
+    "@actions/core": "^1.11.1"
   },
   "devDependencies": {
-    "@types/request": "^2.48.13",
     "@vercel/ncc": "^0.45.1",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "@types/node": "^24.0.0"
   },
   "scripts": {
     "build": "ncc build src/index.ts -o dist --source-map --license licenses.txt",
@@ -21,6 +19,7 @@
   "author": "",
   "license": "ISC",
   "overrides": {
-    "undici": "^7"
+    "undici": "^6.29.2",
+    "@actions/http-client": "^3.0.2"
   }
 }
