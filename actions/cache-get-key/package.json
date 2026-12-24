@@ -8,9 +8,13 @@
     },
     "dependencies": {
         "@actions/core": "^1.11.1",
-        "@actions/github": "^5.0.0"
+        "@actions/github": "^6.0.1"
     },
     "scripts": {
         "build": "ncc build src/index.ts -o dist --source-map --license licenses.txt"
+    },
+    "overrides": {
+        "@actions/http-client": "^3.0.2",
+        "undici": "^6.29.2"
     }
 }

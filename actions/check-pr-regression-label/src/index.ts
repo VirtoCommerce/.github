@@ -41,7 +41,7 @@ async function run(): Promise<void> {
     //Get base PR
     if (typeof prNumber !== 'undefined' ){
 
-        const { data: basePrData } = await octokit.pulls.get({
+        const { data: basePrData } = await octokit.rest.pulls.get({
             owner: github.context.repo.owner,
             repo: github.context.repo.repo,
             pull_number: Number(prNumber)

@@ -12,5 +12,9 @@
   "devDependencies": {
     "@vercel/ncc": "^0.45.1",
     "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "@actions/http-client": "^3.0.2",
+    "undici": "^6.29.2"
   }
 }

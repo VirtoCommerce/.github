@@ -11,12 +11,17 @@
   "author": "Alexander Morogov",
   "license": "ISC",
   "dependencies": {
-    "@actions/core": "^1.2.6",
-    "@actions/exec": "^1.0.4",
-    "@actions/github": "^4.0.0"
+    "@actions/core": "^1.11.1",
+    "@actions/exec": "^1.1.1",
+    "@actions/github": "^6.0.1"
   },
   "devDependencies": {
     "@vercel/ncc": "^0.45.1",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "@types/node": "^24.0.0"
+  },
+  "overrides": {
+    "@actions/http-client": "^3.0.2",
+    "undici": "^6.29.2"
   }
 }

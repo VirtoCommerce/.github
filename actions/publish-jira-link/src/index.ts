@@ -22,7 +22,7 @@ async function run(): Promise<void> {
         return;
     }
 
-    let currentPr = await octokit.pulls.get({
+    let currentPr = await octokit.rest.pulls.get({
         owner: repoOrg,
         repo: github.context.repo.repo,
         pull_number: github.context.payload.pull_request?.number ?? github.context.issue.number,
@@ -48,7 +48,7 @@ async function run(): Promise<void> {
         body += "\n" + publishString;
     }
 
-    octokit.pulls.update({
+    octokit.rest.pulls.update({
         owner: repoOrg,
         repo: github.context.repo.repo,
         pull_number: github.context.payload.pull_request?.number ?? github.context.issue.number,
