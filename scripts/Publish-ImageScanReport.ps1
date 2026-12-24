@@ -212,45 +212,14 @@ if ($vulnerabilities.Count -eq 0 -and $DryRun) {
 }
 
 # --- Jira ---
-function New-Text($text, $marks) { $node = @{ type = 'text'; text = "$text" }; if ($marks) { $node.marks = @($marks) }; $node }
-function New-Link($text, $href) { New-Text $text @{ type = 'link'; attrs = @{ href = "$href" } } }
-function New-Paragraph { @{ type = 'paragraph'; content = @($args | ForEach-Object { $_ }) } }
+. "$PSScriptRoot/Jira.ps1"
 # A link to this run, or the plain text when the script runs outside GitHub Actions.
 function New-RunRef([string] $Text = 'Scan run') { if ($runUrl) { New-Link $Text $runUrl } else { New-Text $Text } }
-function New-BulletList($items) { @{ type = 'bulletList'; content = @($items | ForEach-Object { @{ type = 'listItem'; content = @($_) } }) } }
 
 if (-not $DryRun) {
     if (-not $env:JIRA_USER -or -not $env:JIRA_TOKEN) { throw 'JIRA_USER and JIRA_TOKEN are required.' }
     $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($env:JIRA_USER):$($env:JIRA_TOKEN)"))
     $headers = @{ Authorization = "Basic $auth"; 'Content-Type' = 'application/json' }
-}
-function Invoke-Jira([string] $Method, [string] $Path, $Body) {
-    if ($null -eq $Body) { return Invoke-RestMethod -Uri "$JiraBaseUrl$Path" -Headers $headers -Method $Method }
-    $json = $Body | ConvertTo-Json -Depth 100 -Compress
-    Invoke-RestMethod -Uri "$JiraBaseUrl$Path" -Headers $headers -Method $Method -Body ([Text.Encoding]::UTF8.GetBytes($json))
-}
-function Add-JiraComment([string] $Key, $Content) {
-    Invoke-Jira Post "/rest/api/3/issue/$Key/comment" @{ body = @{ type = 'doc'; version = 1; content = @($Content) } } | Out-Null
-}
-# Which of the ticket's description and summary any account but this script's (a person, an automation rule)
-# changed; the changelog does not include the creation. Those fields are not rewritten, so nothing written there is lost.
-function Get-EditedFields([string] $Key) {
-    $me = (Invoke-Jira Get '/rest/api/3/myself').accountId
-    $edited = [System.Collections.Generic.HashSet[string]]::new()
-    $startAt = 0
-    do {
-        $page = Invoke-Jira Get "/rest/api/3/issue/$Key/changelog?startAt=$startAt&maxResults=100"
-        $values = @($page.values)
-        # A change without an author is Jira's own, not an edit.
-        foreach ($change in @($values | Where-Object { $_.author.accountId -and $_.author.accountId -ne $me })) {
-            foreach ($item in @($change.items)) {
-                $field = if ($item.fieldId) { "$($item.fieldId)" } else { "$($item.field)" }
-                if (@('description', 'summary') -contains $field) { [void] $edited.Add($field) }
-            }
-        }
-        $startAt += $values.Count
-    } while ($values.Count -and -not $page.isLast)
-    return , @($edited)
 }
 # Whether the newest comment on a ticket already contains $Text: a ticket left open is not told the same every
 # night. Comments come oldest first, so the newest is read by its index rather than with a sort parameter.
