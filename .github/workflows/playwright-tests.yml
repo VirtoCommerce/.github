@@ -318,8 +318,7 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.envPAT }}
 
     - name: Docker Env Full
-      # TEMPORARY: test of customModuleArtifact from the branch. Put back @v3.1000.16 before merge.
-      uses: VirtoCommerce/.github/actions/docker-env-full@VCST-7051-custom-module-artifact
+      uses: VirtoCommerce/.github/actions/docker-env-full@v3.1000.16
       env:
         GITHUB_TOKEN: ${{ secrets.envPAT }}
       with:
