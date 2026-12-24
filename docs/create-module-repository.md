@@ -10,7 +10,7 @@ Provisions a complete, standards-compliant VirtoCommerce module repository from 
 4. **Generates module code** using the selected [vc-cli-module-template](https://github.com/VirtoCommerce/vc-cli-module-template), before anything is created, so a template failure leaves nothing behind.
 5. **Creates the GitHub repository** with the computed name `vc-module-{kebab}` and the requested visibility.
 6. **Configures the repository**: merge strategy (squash-only), Actions permissions (`allowed_actions=all`), team permissions, branch structure (`main` + `dev`), and branch protection rules.
-   - Private repos only: copies the org secrets `REPO_TOKEN` and `BLOB_TOKEN` into repository secrets, and the org variable `BLOB_URL` into a repository variable. On GitHub Free a private repository can't read org secrets or variables, and the module workflows need these (`module-ci.yml` passes `vars.BLOB_URL` to `publish-blob-release`). To refresh these copies in existing private modules (after rotating an org secret, or when a copy has expired), run `Sync private module secrets` (`sync-private-module-secrets.yml`): it starts as a dry run and syncs the repos in `private-module-repos.json`, or a subset of them. It copies `REPO_TOKEN` and `BLOB_TOKEN` by default, or the org secrets named in its `secrets` input; if any of them is not available to the workflow, the run fails before writing anything.
+   - Private repos only: copies the org secrets `REPO_TOKEN` and `BLOB_TOKEN` into repository secrets, and the org variable `BLOB_URL` into a repository variable. On GitHub Free a private repository can't read org secrets or variables, and the module workflows need these (`module-ci.yml` passes `vars.BLOB_URL` to `publish-blob-release`). To refresh these copies in existing private modules (after rotating an org secret, or when a copy has expired), run `Sync private module secrets` (`sync-private-module-secrets.yml`): it starts as a dry run and syncs the repos in `private-module-repos.json`, or a subset of them. It copies `REPO_TOKEN` and `BLOB_TOKEN` by default, or the org secrets ticked among its inputs; if any of them is not an org secret available to the workflow, the run fails before writing anything. To offer another org secret, add it to the workflow as described at its top.
    - Registers a `pull_request` webhook pointing at the automation Logic App (skipped when `MODULE_PR_WEBHOOK_URL` is not set).
 7. **Wires up CI/CD**: copies workflow templates (`module-ci.yml`, `release.yml`, `publish-nugets.yml`, `module-release-hotfix.yml`), writes the cloud deployment config, and commits them with the generated code.
 8. **Provisions SonarCloud** (public repos only): creates and binds the project to GitHub, grants project-level admin to the token user, disables Automatic Analysis, and sets the New Code definition to "Previous version".
@@ -38,11 +38,13 @@ To set it up (an org owner does this once):
    | Repository → Administration | Read and write | Create the repo, settings, Actions permissions, default branch, branch protection, team access, rollback delete |
    | Repository → Contents | Read and write | Push `main` and `dev` to the new repo; push `module-repos.json` to this repo |
    | Repository → Workflows | Read and write | Push the files under `.github/workflows` of the new repo |
-   | Repository → Secrets | Read and write | Private repos: copy `REPO_TOKEN`, `BLOB_TOKEN` |
+   | Repository → Secrets | Read and write | Private repos: copy `REPO_TOKEN`, `BLOB_TOKEN`; `sync-private-module-secrets.yml`: copy org secrets, and confirm that this repository holds no secret of the name it copies |
    | Repository → Variables | Read and write | Private repos: copy `BLOB_URL` |
    | Repository → Webhooks | Read and write | Register the pull request webhook |
    | Repository → Custom properties | Read and write | Set the repository custom properties |
    | Repository → Metadata | Read-only | Mandatory |
+   | Repository → Environments | Read-only | `sync-private-module-secrets.yml`: confirm that the environment holds no secret of the name it copies |
+   | Organization → Secrets | Read-only | `sync-private-module-secrets.yml`: confirm that each secret it copies is an org secret |
    | Organization → Members | Read-only | Grant the `platform`, `virto-commerce`, `virto-operations` teams access to the new repo (with Administration write on the repo) |
 
 3. **Create the app**, then on its page note the **Client ID** and, under Private keys, **Generate a private key** (a `.pem` file downloads).
