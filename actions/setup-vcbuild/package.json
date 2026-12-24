@@ -1,0 +1,20 @@
+{
+    "name": "@virtocommerce/setup-vcbuild",
+    "version": "1.0.0",
+    "private": true,
+    "main": "dist/index.js",
+    "dependencies": {
+        "@actions/core": "^1.11.1",
+        "@actions/exec": "^1.1.1"
+    },
+    "devDependencies": {
+        "@vercel/ncc": "^0.45.1"
+    },
+    "scripts": {
+        "build": "ncc build index.js -o dist --source-map --license licenses.txt"
+    },
+    "overrides": {
+        "@actions/http-client": "^3.0.2",
+        "undici": "^6.29.2"
+    }
+}
