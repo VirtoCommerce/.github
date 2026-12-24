@@ -13,6 +13,12 @@
     The ID of the custom module to process.
 .PARAMETER customModuleUrl
     The URL where the custom module can be downloaded from.
+    The module is then installed from the public prerelease blob or a GitHub release,
+    by the name and version its manifest gives.
+.PARAMETER customModulePath
+    Instead of customModuleUrl: the path of a module zip on this machine.
+    vc-build installs that very file (a "Local" source in new-packages.json), so the
+    module needs no copy on a public feed. Give one of customModuleUrl and customModulePath.
 .PARAMETER requiredModulesListUrl
     The URL where the required modules list can be downloaded from.
     The file must be a JSON array of objects with 'Id' and 'Version' fields.
@@ -23,8 +29,8 @@
 param (
     [Parameter(Mandatory = $true)]
     [string]$customModuleId,
-    [Parameter(Mandatory = $true)]
-    [string]$customModuleUrl,
+    [string]$customModuleUrl = '',
+    [string]$customModulePath = '',
     [string]$requiredModulesListUrl = '',
     # Resolve versions and write ./new-packages.json, but skip vc-build install and cleanup —
     # lets a caller cache ./publish keyed on the resolved manifest and skip on cache hit.
@@ -148,20 +154,22 @@ function ProcessCustomModule {
         [Parameter(Mandatory = $true)]
         [ValidateNotNullOrEmpty()]
         [string]$CustomModuleId,
-        [Parameter(Mandatory = $true)]
-        [ValidateNotNullOrEmpty()]
-        [string]$CustomModuleUrl,
+        [string]$CustomModuleUrl = '',
+        [string]$CustomModulePath = '',
         [bool]$recursive = $false
     )
     Write-Verbose "Processing '$CustomModuleId' ..."
-    $CustomModuleZip = "./$($CustomModuleId).zip"
-    Write-Verbose "Downloading $CustomModuleUrl to $CustomModuleZip"
-
-    Invoke-WebRequestWithRetry -Uri $CustomModuleUrl -OutFile $CustomModuleZip
-
-    Expand-Archive $CustomModuleZip -Force
-    Write-Verbose "Removing $CustomModuleZip"
-    Remove-Item -Path $CustomModuleZip
+    if ($CustomModulePath) {
+        Expand-Archive $CustomModulePath -DestinationPath "./$CustomModuleId" -Force
+    }
+    else {
+        $CustomModuleZip = "./$($CustomModuleId).zip"
+        Write-Verbose "Downloading $CustomModuleUrl to $CustomModuleZip"
+        Invoke-WebRequestWithRetry -Uri $CustomModuleUrl -OutFile $CustomModuleZip
+        Expand-Archive $CustomModuleZip -Force
+        Write-Verbose "Removing $CustomModuleZip"
+        Remove-Item -Path $CustomModuleZip
+    }
     $content = Get-Content -Path $CustomModuleId/module.manifest -Raw
 
     # add prerelease entry to `blobPackages` hashtable
@@ -269,6 +277,17 @@ function Invoke-WebRequestWithRetry {
 
 
 
+if ([bool]$customModuleUrl -eq [bool]$customModulePath) {
+    throw "Give one of -customModuleUrl and -customModulePath"
+}
+if ($customModulePath) {
+    if (-not (Test-Path -Path $customModulePath -PathType Leaf)) {
+        throw "Module zip not found: $customModulePath"
+    }
+    # vc-build reads the path from new-packages.json, relative to its own working directory
+    $customModulePath = (Resolve-Path -Path $customModulePath).Path
+}
+
 $packages = @{}
 $packageSources = @{}
 $packagesProcessed = @()
@@ -328,7 +347,7 @@ if ($null -eq $packages["VirtoCommerce.MarketingExperienceApi"]) {
 }
 
 # process the initial first custom module
-ProcessCustomModule -CustomModuleId $customModuleId -CustomModuleUrl $customModuleUrl
+ProcessCustomModule -CustomModuleId $customModuleId -CustomModuleUrl $customModuleUrl -CustomModulePath $customModulePath
 
 # resolve first level dependencies
 foreach ($key in $dependencyList.Keys) {
@@ -474,6 +493,10 @@ $updatedReleaseModules = @()
 $updatedBlobModules = @()
 
 foreach ($p in $packages.Keys) {
+    if ($customModulePath -and $p -eq $customModuleId) {
+        # installed from the local zip, through the Local source added below
+        continue
+    }
     if ($($packages["$p"].split('.')[3]) -match '[A-za-z-]') {
         # blob version
         $m = [ordered]@{}
@@ -497,6 +520,12 @@ $packagesJson = $(Invoke-WebRequestWithRetry -Uri https://raw.githubusercontent.
 # Check the case if platform version is alfa
 $($packagesJson.Sources | Where-Object { $_.Name -eq 'AzureBlob' }).Modules = $updatedBlobModules
 $($packagesJson.Sources | Where-Object { $_.Name -eq 'GithubReleases' }).Modules = $updatedReleaseModules
+if ($customModulePath) {
+    $packagesJson.Sources += [ordered]@{
+        Name    = 'Local'
+        Modules = @([ordered]@{ Id = $customModuleId; Path = $customModulePath })
+    }
+}
 if ($platformVersion.split('.')[2] -match '[A-za-z-]') {
     $packagesJson | Add-Member -MemberType NoteProperty -Name "PlatformAssetUrl" -Value "$blobPackagesUrl/VirtoCommerce.Platform.$platformVersion.zip" -Force
 }

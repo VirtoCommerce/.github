@@ -16,6 +16,20 @@ Runs Docker Environment
     required: false
     default: ''
 
+### customModuleArtifact:
+
+    description: |
+      Instead of customModuleUrl: name of a workflow artifact of this run that holds the module
+      zip (<customModuleId>_<version>.zip). vc-build installs that very zip, so the module needs
+      no copy on a public feed. The artifact is private only in a private repository: in a public
+      one any signed-in GitHub user can download it until it expires, so upload a private build,
+      such as a security fix, with a short retention-days or delete it when the run ends.
+      If the artifact also holds a packages.json, the platform and the other modules come from
+      it (an LTS bundle, say) instead of the latest edge versions.
+      Needs installCustomModule: 'true', an empty customModuleUrl and an empty customPackagesJsonUrl.
+    required: false
+    default: ''
+
 ### customPackagesJsonUrl:
 
     description: 'Custom packages.json file Url'
