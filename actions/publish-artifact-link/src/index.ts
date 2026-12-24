@@ -24,13 +24,13 @@ async function run(): Promise<void> {
     let downloadUrlBody = `${downloadComment}\n${artifactUrl}`;
     const regexp = new RegExp(`${escapeRegExp(downloadComment)}\\r?\\n[^\\r\\n]*`);
 
-    let currentPr = await octokit.pulls.get({
+    let currentPr = await octokit.rest.pulls.get({
         owner: repoOrg,
         repo: github.context.repo.repo,
         pull_number: github.context.payload.pull_request?.number ?? github.context.issue.number
     });
 
-    let body = currentPr.data.body;
+    let body = currentPr.data.body ?? '';
 
     if (body.includes(downloadComment)) {
         // Replace existing artifact URL
@@ -46,7 +46,7 @@ async function run(): Promise<void> {
     //let result = body.match(regexp)[0].match(/[-a-zA-Z0-9@:%_\+.~#?&\/=]{2,256}\.[a-z]{2,4}\b(\/[-a-zA-Z0-9@:%_\+.~#?&\/=]*)?/gi)[0]
     //console.log(result); 
 
-    octokit.pulls.update({
+    octokit.rest.pulls.update({
         owner: repoOrg,
         repo: github.context.repo.repo,
         pull_number: github.context.payload.pull_request?.number ?? github.context.issue.number,

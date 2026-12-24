@@ -29,13 +29,13 @@ async function getArtifactUrl (prComment: PrComments, prRepo: RepoData, octokit:
     const regExpTask = /\w+-\d+/
 
     //Get PR data
-    let currentPr = await octokit.pulls.get({
+    let currentPr = await octokit.rest.pulls.get({
         owner: prRepo.repoOrg,
         repo: prRepo.repoName,
         pull_number: prRepo.pullNumber
     });
 
-    let body = currentPr.data.body;
+    let body = currentPr.data.body ?? '';
 
     let qaTaskNumber = body.match(regExpQa)?.[0].match(regExpTask)?.[0];
     let demoTaskNumber = body.match(regExpDemo)?.[0].match(regExpTask)?.[0];

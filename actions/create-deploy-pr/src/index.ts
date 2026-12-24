@@ -32,7 +32,7 @@ async function createDeployPr(deployData: DeploymentData, targetRepo: RepoData, 
     
     console.log('Get base branch data');
     //Get base branch data
-    const { data: baseBranch } = await octokit.git.getRef({
+    const { data: baseBranch } = await octokit.rest.git.getRef({
         owner: targetRepo.repoOrg,
         repo: targetRepo.repoName,
         ref: `heads/${targetRepo.branchName}`
@@ -41,7 +41,7 @@ async function createDeployPr(deployData: DeploymentData, targetRepo: RepoData, 
     //Check branch exists
     let branch;
     try{
-        branch = await octokit.repos.getBranch({
+        branch = await octokit.rest.repos.getBranch({
             owner: targetRepo.repoOrg,
             repo: targetRepo.repoName,
             branch: `refs/heads/${targetBranchName}`,
@@ -52,7 +52,7 @@ async function createDeployPr(deployData: DeploymentData, targetRepo: RepoData, 
         console.log('Create branch for deployment PR');
         //Create branch for deployment PR
 
-        const { data: targetBranch } = await octokit.git.createRef({
+        const { data: targetBranch } = await octokit.rest.git.createRef({
             owner: targetRepo.repoOrg,
             repo: targetRepo.repoName,
             ref: `refs/heads/${targetBranchName}`,
@@ -62,7 +62,7 @@ async function createDeployPr(deployData: DeploymentData, targetRepo: RepoData, 
 
     console.log('Get deployment config map content');
     //Get deployment config map content
-    const { data: cmData} = await octokit.repos.getContent({
+    const { data: cmData} = await octokit.rest.repos.getContent({
         owner: targetRepo.repoOrg,
         repo: targetRepo.repoName,
         ref: `refs/heads/${targetBranchName}`,
@@ -75,7 +75,7 @@ async function createDeployPr(deployData: DeploymentData, targetRepo: RepoData, 
 
     console.log('Push deployment config map content to target directory');
     //Push deployment config map content to target directory
-    const { data: cmResult } = await octokit.repos.createOrUpdateFileContents({
+    const { data: cmResult } = await octokit.rest.repos.createOrUpdateFileContents({
         owner: targetRepo.repoOrg,
         repo: targetRepo.repoName,
         path: deployData.cmPath,
@@ -96,7 +96,7 @@ async function createDeployPr(deployData: DeploymentData, targetRepo: RepoData, 
     //Check pr exists
     let pr;
     try {
-        pr = await octokit.pulls.list({
+        pr = await octokit.rest.pulls.list({
             owner: targetRepo.repoOrg,
             repo: targetRepo.repoName,
             head: `${targetRepo.repoOrg}:refs/heads/${targetBranchName}`,
@@ -108,7 +108,7 @@ async function createDeployPr(deployData: DeploymentData, targetRepo: RepoData, 
     if (typeof pr.data === 'undefined' || pr.data.length === 0) {
         console.log('Create PR to head branch');
         //Create PR to head branch
-        await octokit.pulls.create({
+        await octokit.rest.pulls.create({
             owner: targetRepo.repoOrg,
             repo: targetRepo.repoName,
             head: `refs/heads/${targetBranchName}`,
@@ -123,7 +123,7 @@ async function createDeployCommit(deployData: DeploymentData, targetRepo: RepoDa
 
     console.log('Get deployment config map content');
     //Get deployment config map content
-    const { data: cmData} = await octokit.repos.getContent({
+    const { data: cmData} = await octokit.rest.repos.getContent({
         owner: targetRepo.repoOrg,
         repo: targetRepo.repoName,
         ref: `refs/heads/${targetRepo.branchName}`,
@@ -137,7 +137,7 @@ async function createDeployCommit(deployData: DeploymentData, targetRepo: RepoDa
 
     console.log('Push deployment config map content to target directory');
     //Push deployment config map content to target directory
-    const { data: cmResult } = await octokit.repos.createOrUpdateFileContents({
+    const { data: cmResult } = await octokit.rest.repos.createOrUpdateFileContents({
         owner: targetRepo.repoOrg,
         repo: targetRepo.repoName,
         path: deployData.cmPath,
