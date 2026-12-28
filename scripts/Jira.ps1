@@ -2,7 +2,7 @@
 # Used by Publish-ImageScanReport.ps1 and Publish-SecretAlertTickets.ps1.
 #
 # The requests need two variables of the script that loads this file:
-#   $JiraBaseUrl: the address of the Jira site;
+#   $JiraBaseUrl: the address of the Jira API: the site, or api.atlassian.com for a token with scopes;
 #   $headers: the Authorization and Content-Type headers.
 
 # ---------- Text of a ticket or a comment ----------

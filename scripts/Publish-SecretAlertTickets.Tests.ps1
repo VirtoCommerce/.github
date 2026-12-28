@@ -76,6 +76,8 @@ Describe 'Publish-SecretAlertTickets' {
         # The HTTP status of the answer when the alerts of a repository are read.
         $fake.repositories = @{ 'repo-a' = 200 }
         $fake.writes = [System.Collections.Generic.List[object]]::new()
+        # A token with scopes works only at this address, not at the one of the Jira site.
+        $fake.jiraApi = 'https://api.atlassian.com/ex/jira/d65ef426-3a47-426a-86ed-c07bb86ae0d7'
         $script:messagePath = Join-Path $TestDrive "$([guid]::NewGuid()).txt"
 
         # Anything not listed here must fail the test, not reach the network.
@@ -117,7 +119,7 @@ Describe 'Publish-SecretAlertTickets' {
         Mock Invoke-RestMethod {
             $write = [pscustomobject]@{
                 Method = "$Method"
-                Path   = ([uri] "$Uri").AbsolutePath
+                Path   = "$Uri".Replace($fake.jiraApi, '')
                 Body   = [Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json -Depth 100
             }
             $fake.writes.Add($write)
@@ -503,7 +505,7 @@ Describe 'Publish-SecretAlertTickets' {
 
             & $scriptPath -DryRun 6>&1 | Out-String | Should -Match 'repo-a'
 
-            Should -Invoke Invoke-RestMethod -Times 0 -ParameterFilter { "$Uri" -like '*atlassian.net*' }
+            Should -Invoke Invoke-RestMethod -Times 0 -ParameterFilter { "$Uri" -like '*atlassian*' }
         }
 
         It 'refuses to run in GitHub Actions, where the log is public' {

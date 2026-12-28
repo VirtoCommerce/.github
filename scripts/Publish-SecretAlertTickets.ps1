@@ -44,7 +44,10 @@ $ErrorActionPreference = 'Stop'
 # ---------- Settings ----------
 
 $organization = 'VirtoCommerce'
-$jiraBaseUrl = 'https://virtocommerce.atlassian.net'
+$jiraSiteUrl = 'https://virtocommerce.atlassian.net'
+# Where the requests go: a token with scopes does not work at the address of the site. The id is the site's cloud id,
+# from $jiraSiteUrl/_edge/tenant_info.
+$jiraBaseUrl = 'https://api.atlassian.com/ex/jira/d65ef426-3a47-426a-86ed-c07bb86ae0d7'
 $jiraProject = 'VCST'
 $sprintBoardId = 126
 # The Sprint field of this Jira site.
@@ -360,7 +363,7 @@ function New-JiraTicket($Alerts, [string] $Wave) {
         properties = @(@{ key = $label; value = $state })
     }
     $created = Invoke-Jira Post '/rest/api/3/issue' $issue
-    Write-Host "Created $jiraBaseUrl/browse/$($created.key) with $($Alerts.Count) alerts."
+    Write-Host "Created $jiraSiteUrl/browse/$($created.key) with $($Alerts.Count) alerts."
 }
 
 # Returns the id of the current sprint. Nothing between two sprints: the ticket is then created without one.
