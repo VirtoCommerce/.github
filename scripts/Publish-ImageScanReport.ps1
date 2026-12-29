@@ -36,7 +36,12 @@ param(
     # Images the run meant to scan; fewer results means some scans failed. 0 (unknown): no ticket is closed.
     [int] $ExpectedImages = 0,
 
-    [string] $JiraBaseUrl = 'https://virtocommerce.atlassian.net',
+    # The Jira site, for the links to tickets.
+    [string] $JiraSiteUrl = 'https://virtocommerce.atlassian.net',
+
+    # Where the requests go: a token with scopes does not work at the address of the site. The id is the site's cloud
+    # id, from $JiraSiteUrl/_edge/tenant_info.
+    [string] $JiraBaseUrl = 'https://api.atlassian.com/ex/jira/d65ef426-3a47-426a-86ed-c07bb86ae0d7',
 
     [Parameter(Mandatory)]
     [string] $JiraProject,
@@ -380,7 +385,7 @@ if ($vulnerabilities.Count -eq 0) {
         Set-TicketOutput 'none'
         exit 0
     }
-    $previousUrl = "$JiraBaseUrl/browse/$($previous.key)"
+    $previousUrl = "$JiraSiteUrl/browse/$($previous.key)"
     $runRef = New-RunRef
     # Failed scans may hide what the ticket lists: it stays open until a run scans every image.
     $closedAs = if ($scanComplete) { Close-JiraTicket $previous.key $doneStatus }
@@ -433,7 +438,7 @@ elseif (-not $previous) {
 }
 else {
     # The table's New column marks the IDs.
-    "$($newVulnerabilities.Count) of $($vulnerabilities.Count) not in the open run ticket [$($previous.key)]($JiraBaseUrl/browse/$($previous.key))"
+    "$($newVulnerabilities.Count) of $($vulnerabilities.Count) not in the open run ticket [$($previous.key)]($JiraSiteUrl/browse/$($previous.key))"
 }
 if ($previous) {
     Write-Host "New vulnerabilities: $($newVulnerabilities.Count) of $($vulnerabilities.Count) not in the open run ticket $($previous.key)$(if ($newVulnerabilities.Count) { ': ' + ($newVulnerabilities.ID -join ', ') })."
@@ -460,7 +465,7 @@ function New-TicketDescription([string] $CreatedBy, [string] $SinceKey, [string[
     }
     else { $content += New-Paragraph $counts }
     if ($SinceKey -and $NewIds.Count) {
-        $content += New-Paragraph (New-Text $sincePrefix) (New-Link $SinceKey "$JiraBaseUrl/browse/$SinceKey") (New-Text ": $($NewIds -join ', ').")
+        $content += New-Paragraph (New-Text $sincePrefix) (New-Link $SinceKey "$JiraSiteUrl/browse/$SinceKey") (New-Text ": $($NewIds -join ', ').")
     }
     # Every ID, whatever fits of the details below: the next run tells new vulnerabilities from this list.
     $content += New-Paragraph (New-Text "$listPrefix$(($vulnerabilities.ID) -join ', ')")
@@ -494,7 +499,7 @@ function New-TicketDescription([string] $CreatedBy, [string] $SinceKey, [string[
 }
 
 if ($previous -and $newVulnerabilities.Count -eq 0) {
-    $previousUrl = "$JiraBaseUrl/browse/$($previous.key)"
+    $previousUrl = "$JiraSiteUrl/browse/$($previous.key)"
     $runRef = New-RunRef
     # IDs no longer found after a run that scanned every image leave the ticket's state, so they are reported once,
     # and its description is rewritten to this run (keeping the creating run, the creation date and the "New since"
@@ -592,7 +597,7 @@ if ($DryRun) {
 }
 
 $created = Invoke-Jira Post '/rest/api/3/issue' @{ fields = $fields }
-$createdUrl = "$JiraBaseUrl/browse/$($created.key)"
+$createdUrl = "$JiraSiteUrl/browse/$($created.key)"
 Write-Host "Created $($created.key): $createdUrl"
 # The outputs first: whatever happens to the old tickets, the notification names the new one.
 Set-TicketOutput 'created' $created.key $createdUrl
@@ -605,7 +610,7 @@ $reason = if ($previous) { "new vulnerabilities since $($previous.key)" } else {
 # done. After failed scans it may list what this run could not check, and stays open until a run scans every image.
 $previousOutcome = ''
 if ($previous) {
-    $previousUrl = "$JiraBaseUrl/browse/$($previous.key)"
+    $previousUrl = "$JiraSiteUrl/browse/$($previous.key)"
     $cancelledAs = if ($scanComplete) { Close-JiraTicket $previous.key $cancelStatus }
     $outcome = if (-not $scanComplete) { 'this ticket stays open: not every image was scanned.' }
     elseif ($cancelledAs) { "this ticket moved to $cancelledAs." }
