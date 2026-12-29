@@ -1,0 +1,30 @@
+# https://virtocommerce.atlassian.net/browse/VCST-7416
+name: check-scripts
+
+# Runs the Pester tests of the PowerShell scripts in scripts/. The JavaScript actions have theirs in check-dist.yml.
+# Every HTTP call in the tests is mocked, so the job needs no secrets.
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/**'
+      # Called by scripts/Send-SecretAlertTicketsMessage.ps1.
+      - 'actions/publish-teams-webhook-notification/scripts/**'
+      - '.github/workflows/check-scripts.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  pester:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Pester tests
+        shell: pwsh
+        # Pester comes with the runner image. -CI: a failed test fails the step.
+        run: Invoke-Pester ./scripts -CI -Output Detailed

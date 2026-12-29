@@ -1,0 +1,57 @@
+# https://virtocommerce.atlassian.net/browse/VCST-7416
+# TEMPORARY, remove before merging: checks the Jira token of the organization from the branch. Only reads.
+# The logs are public: prints fixed names, HTTP statuses and yes or no, never an answer of Jira.
+name: Jira token check
+
+on:
+  push:
+    branches: [feat/VCST-7416-secret-alert-tickets]
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the token
+        env:
+          JIRA_USER: ${{ secrets.JIRA_USER }}
+          JIRA_TOKEN: ${{ secrets.JIRA_TOKEN }}
+        run: |
+          api='https://api.atlassian.com/ex/jira/d65ef426-3a47-426a-86ed-c07bb86ae0d7'
+          answer="$RUNNER_TEMP/answer.json"
+          failed=0
+          # The status of a GET request; the answer goes to a file. The credentials go through stdin.
+          get() {
+            printf 'user = "%s:%s"\n' "$JIRA_USER" "$JIRA_TOKEN" |
+              curl -s -K - --max-time 30 -o "$answer" -w '%{http_code}' "$api/$1" || true
+          }
+
+          # The repository's own secrets replace the organization's: this shows which pair the job got.
+          case "$JIRA_USER" in
+            *@serviceaccount.atlassian.com) echo 'service account: yes' ;;
+            *) echo 'service account: NO'; failed=1 ;;
+          esac
+
+          for path in 'rest/api/3/myself' 'rest/api/3/project/VCST' 'rest/agile/1.0/board/126/sprint?state=active'; do
+            status=$(get "$path")
+            echo "HTTP $status $path"
+            [ "$status" = 200 ] || failed=1
+          done
+
+          names='CREATE_ISSUES EDIT_ISSUES ASSIGN_ISSUES SCHEDULE_ISSUES ADD_COMMENTS TRANSITION_ISSUES'
+          status=$(get "rest/api/3/mypermissions?projectKey=VCST&permissions=${names// /,}")
+          echo "HTTP $status rest/api/3/mypermissions"
+          if [ "$status" = 200 ]; then
+            for name in $names; do
+              if jq -e --arg name "$name" '.permissions[$name].havePermission' "$answer" > /dev/null; then
+                echo "$name: yes"
+              else
+                echo "$name: NO"; failed=1
+              fi
+            done
+          else
+            failed=1
+          fi
+          exit "$failed"

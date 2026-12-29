@@ -36,7 +36,12 @@ param(
     # Images the run meant to scan; fewer results means some scans failed. 0 (unknown): no ticket is closed.
     [int] $ExpectedImages = 0,
 
-    [string] $JiraBaseUrl = 'https://virtocommerce.atlassian.net',
+    # The Jira site, for the links to tickets.
+    [string] $JiraSiteUrl = 'https://virtocommerce.atlassian.net',
+
+    # Where the requests go: a token with scopes does not work at the address of the site. The id is the site's cloud
+    # id, from $JiraSiteUrl/_edge/tenant_info.
+    [string] $JiraBaseUrl = 'https://api.atlassian.com/ex/jira/d65ef426-3a47-426a-86ed-c07bb86ae0d7',
 
     [Parameter(Mandatory)]
     [string] $JiraProject,
@@ -212,45 +217,14 @@ if ($vulnerabilities.Count -eq 0 -and $DryRun) {
 }
 
 # --- Jira ---
-function New-Text($text, $marks) { $node = @{ type = 'text'; text = "$text" }; if ($marks) { $node.marks = @($marks) }; $node }
-function New-Link($text, $href) { New-Text $text @{ type = 'link'; attrs = @{ href = "$href" } } }
-function New-Paragraph { @{ type = 'paragraph'; content = @($args | ForEach-Object { $_ }) } }
+. "$PSScriptRoot/Jira.ps1"
 # A link to this run, or the plain text when the script runs outside GitHub Actions.
 function New-RunRef([string] $Text = 'Scan run') { if ($runUrl) { New-Link $Text $runUrl } else { New-Text $Text } }
-function New-BulletList($items) { @{ type = 'bulletList'; content = @($items | ForEach-Object { @{ type = 'listItem'; content = @($_) } }) } }
 
 if (-not $DryRun) {
     if (-not $env:JIRA_USER -or -not $env:JIRA_TOKEN) { throw 'JIRA_USER and JIRA_TOKEN are required.' }
     $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($env:JIRA_USER):$($env:JIRA_TOKEN)"))
     $headers = @{ Authorization = "Basic $auth"; 'Content-Type' = 'application/json' }
-}
-function Invoke-Jira([string] $Method, [string] $Path, $Body) {
-    if ($null -eq $Body) { return Invoke-RestMethod -Uri "$JiraBaseUrl$Path" -Headers $headers -Method $Method }
-    $json = $Body | ConvertTo-Json -Depth 100 -Compress
-    Invoke-RestMethod -Uri "$JiraBaseUrl$Path" -Headers $headers -Method $Method -Body ([Text.Encoding]::UTF8.GetBytes($json))
-}
-function Add-JiraComment([string] $Key, $Content) {
-    Invoke-Jira Post "/rest/api/3/issue/$Key/comment" @{ body = @{ type = 'doc'; version = 1; content = @($Content) } } | Out-Null
-}
-# Which of the ticket's description and summary any account but this script's (a person, an automation rule)
-# changed; the changelog does not include the creation. Those fields are not rewritten, so nothing written there is lost.
-function Get-EditedFields([string] $Key) {
-    $me = (Invoke-Jira Get '/rest/api/3/myself').accountId
-    $edited = [System.Collections.Generic.HashSet[string]]::new()
-    $startAt = 0
-    do {
-        $page = Invoke-Jira Get "/rest/api/3/issue/$Key/changelog?startAt=$startAt&maxResults=100"
-        $values = @($page.values)
-        # A change without an author is Jira's own, not an edit.
-        foreach ($change in @($values | Where-Object { $_.author.accountId -and $_.author.accountId -ne $me })) {
-            foreach ($item in @($change.items)) {
-                $field = if ($item.fieldId) { "$($item.fieldId)" } else { "$($item.field)" }
-                if (@('description', 'summary') -contains $field) { [void] $edited.Add($field) }
-            }
-        }
-        $startAt += $values.Count
-    } while ($values.Count -and -not $page.isLast)
-    return , @($edited)
 }
 # Whether the newest comment on a ticket already contains $Text: a ticket left open is not told the same every
 # night. Comments come oldest first, so the newest is read by its index rather than with a sort parameter.
@@ -411,7 +385,7 @@ if ($vulnerabilities.Count -eq 0) {
         Set-TicketOutput 'none'
         exit 0
     }
-    $previousUrl = "$JiraBaseUrl/browse/$($previous.key)"
+    $previousUrl = "$JiraSiteUrl/browse/$($previous.key)"
     $runRef = New-RunRef
     # Failed scans may hide what the ticket lists: it stays open until a run scans every image.
     $closedAs = if ($scanComplete) { Close-JiraTicket $previous.key $doneStatus }
@@ -464,7 +438,7 @@ elseif (-not $previous) {
 }
 else {
     # The table's New column marks the IDs.
-    "$($newVulnerabilities.Count) of $($vulnerabilities.Count) not in the open run ticket [$($previous.key)]($JiraBaseUrl/browse/$($previous.key))"
+    "$($newVulnerabilities.Count) of $($vulnerabilities.Count) not in the open run ticket [$($previous.key)]($JiraSiteUrl/browse/$($previous.key))"
 }
 if ($previous) {
     Write-Host "New vulnerabilities: $($newVulnerabilities.Count) of $($vulnerabilities.Count) not in the open run ticket $($previous.key)$(if ($newVulnerabilities.Count) { ': ' + ($newVulnerabilities.ID -join ', ') })."
@@ -491,7 +465,7 @@ function New-TicketDescription([string] $CreatedBy, [string] $SinceKey, [string[
     }
     else { $content += New-Paragraph $counts }
     if ($SinceKey -and $NewIds.Count) {
-        $content += New-Paragraph (New-Text $sincePrefix) (New-Link $SinceKey "$JiraBaseUrl/browse/$SinceKey") (New-Text ": $($NewIds -join ', ').")
+        $content += New-Paragraph (New-Text $sincePrefix) (New-Link $SinceKey "$JiraSiteUrl/browse/$SinceKey") (New-Text ": $($NewIds -join ', ').")
     }
     # Every ID, whatever fits of the details below: the next run tells new vulnerabilities from this list.
     $content += New-Paragraph (New-Text "$listPrefix$(($vulnerabilities.ID) -join ', ')")
@@ -525,7 +499,7 @@ function New-TicketDescription([string] $CreatedBy, [string] $SinceKey, [string[
 }
 
 if ($previous -and $newVulnerabilities.Count -eq 0) {
-    $previousUrl = "$JiraBaseUrl/browse/$($previous.key)"
+    $previousUrl = "$JiraSiteUrl/browse/$($previous.key)"
     $runRef = New-RunRef
     # IDs no longer found after a run that scanned every image leave the ticket's state, so they are reported once,
     # and its description is rewritten to this run (keeping the creating run, the creation date and the "New since"
@@ -623,7 +597,7 @@ if ($DryRun) {
 }
 
 $created = Invoke-Jira Post '/rest/api/3/issue' @{ fields = $fields }
-$createdUrl = "$JiraBaseUrl/browse/$($created.key)"
+$createdUrl = "$JiraSiteUrl/browse/$($created.key)"
 Write-Host "Created $($created.key): $createdUrl"
 # The outputs first: whatever happens to the old tickets, the notification names the new one.
 Set-TicketOutput 'created' $created.key $createdUrl
@@ -636,7 +610,7 @@ $reason = if ($previous) { "new vulnerabilities since $($previous.key)" } else {
 # done. After failed scans it may list what this run could not check, and stays open until a run scans every image.
 $previousOutcome = ''
 if ($previous) {
-    $previousUrl = "$JiraBaseUrl/browse/$($previous.key)"
+    $previousUrl = "$JiraSiteUrl/browse/$($previous.key)"
     $cancelledAs = if ($scanComplete) { Close-JiraTicket $previous.key $cancelStatus }
     $outcome = if (-not $scanComplete) { 'this ticket stays open: not every image was scanned.' }
     elseif ($cancelledAs) { "this ticket moved to $cancelledAs." }
